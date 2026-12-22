@@ -1,0 +1,16 @@
+# Private: these reveal the house position (the logs hold range and bearing to each aircraft)
+adsb/config.toml
+config.toml
+adsb_log/
+positions-*.csv
+passes-*.csv
+
+# Recordings and generated plots
+*.wav
+/doppler.png
+/rti.png
+
+# Python
+__pycache__/
+*.pyc
+.venv/

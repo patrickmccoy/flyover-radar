@@ -1,0 +1,37 @@
+# Copy to config.toml and fill in the house position and beam direction. Keep config.toml
+# private: a beam bearing toward a known landmark also gives away the location.
+
+[site]
+# Radar position on the roof.
+lat = 0.0            # decimal degrees, north positive
+lon = 0.0            # decimal degrees, east positive (Colorado is negative)
+# Height of the radar above the WGS84 ellipsoid, in metres. ADS-B geometric altitude uses
+# this reference. HAE = elevation above sea level + geoid height. The geoid height along
+# the Colorado Front Range is roughly -16 m (check with NOAA's GEOID calculator).
+alt_hae_m = 0.0
+# Added to barometric altitude (treated as sea-level based) when an aircraft sends no
+# geometric altitude. Use the same geoid height as above.
+geoid_offset_m = -16.0
+
+[radar]
+# Beam centre: point it at the departure path you want to watch.
+beam_az_deg = 0.0            # degrees true
+beam_el_deg = 15.0           # degrees above the horizon
+beam_half_width_deg = 7.0    # about half the beamwidth of a 24 dBi grid dish
+fc_hz = 2.45e9               # radar centre frequency
+
+[feed]
+# Option 1: readsb JSON position stream from the stage 2 ultrafeeder container.
+mode = "json-stream"
+host = "stage2.local"        # host name or IP of the stage 2 server
+port = 30047                 # must be published from the container
+
+# Option 2: poll tar1090's aircraft.json instead.
+# mode = "poll"
+# url = "http://stage2.local:8080/data/aircraft.json"
+# poll_s = 1.0
+
+[output]
+dir = "adsb_log"
+max_range_km = 15            # only log aircraft within this distance of the house
+pass_timeout_s = 60          # a pass ends after this many seconds without an update
