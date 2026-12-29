@@ -4,6 +4,9 @@ config.toml
 adsb_log/
 positions-*.csv
 passes-*.csv
+# Which TV stations are receivable also hints at the location
+pilot_scan*.csv
+stations*.csv
 
 # Recordings and generated plots
 *.wav

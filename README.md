@@ -45,7 +45,42 @@ Setup:
 2. Make sure the stage 2 container publishes port 30047 (or use poll mode with the tar1090 URL).
 3. `python adsb/departure_logger.py --config adsb/config.toml`
 
+## TV pilot scan (`passive/`)
+
+A possible receive-only experiment: listen to a TV station's steady pilot tone and look for the
+Doppler-shifted echoes of aircraft beside it. Only ATSC 1.0 stations send a pilot, ATSC 3.0
+stations do not. `pilot_scan.py` checks whether any usable pilot can be received, before
+anything else is built. It needs an RTL-SDR and a TV antenna. A TV antenna's F connector
+needs an adapter to the dongle's SMA socket.
+
+1. **Driver.** An RTL-SDR Blog V4 needs a driver that supports it. Follow the
+   [V4 guide](https://www.rtl-sdr.com/V4). Its first step removes the existing `librtlsdr`, so on a
+   machine that already runs ADS-B or other SDR software, check what depends on it first, or use
+   a different computer. The scan stops with a message if the driver does not recognise the V4.
+2. **Check the dongle:** `python passive/pilot_scan.py --list`
+3. **Scan:** `python passive/pilot_scan.py --csv pilot_scan.csv` (RF channels 2 to 36, about 5 to 10 minutes)
+
+The scan uses the V4 if there is exactly one, and otherwise asks for `--device`, so it does not
+take a dongle that ADS-B needs. `--stations stations.csv` (columns `channel,station`) adds names
+to the table. Channels are RF channels, which often differ from the number a TV shows. Git ignores `pilot_scan*.csv` and `stations*.csv`,
+because a list of receivable stations hints at where the receiver is.
+
+| Verdict | Meaning |
+| --- | --- |
+| `PILOT` | ATSC 1.0 station with a clear pilot: a candidate |
+| `weak pilot` | Tone in the right place, but the rest of the channel is hidden in noise: a distant station, or possibly interference |
+| `offset pilot?` | Occupied channel with a tone away from the nominal place; some stations are offset by 19.4 kHz |
+| `signal, no pilot` | Occupied without a pilot: probably ATSC 3.0 |
+| `stray tone` | Probably interference |
+| `empty` | Nothing received |
+
+**Headroom** is how far the noise beside the pilot (20 to 300 Hz away, where echoes fall) lies
+below it, in a 1 Hz bandwidth. The station's own data limits it to about 59 dB. An echo weaker
+than that needs longer averaging, or an antenna that rejects the station's direct signal. A good
+pilot is therefore necessary for detecting aircraft, but does not prove it will work.
+
 ## Tests
 
-`python -m unittest discover -s tests` (9 tests: Doppler speed, wav I/O, FMCW range tracking and
-clutter cancellation, range limits, beam geometry, Doppler prediction, pass summaries).
+`python -m unittest discover -s tests` (16 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
+clutter cancellation, range limits, beam geometry, Doppler prediction, pass summaries. Pilot scan: channel
+plan, verdicts on simulated signals, gain control, dongle choice, and a full run against a stand-in for `rtl_sdr`).
