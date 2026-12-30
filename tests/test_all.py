@@ -1,10 +1,14 @@
 """Self-checks for the radar code. Run: python -m unittest discover -s tests (from the repository root)."""
 
+import contextlib
+import csv
+import io
 import math
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "coffee_can"))
@@ -116,6 +120,42 @@ class LoggerTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertIn("abc123", rows[1])
             self.assertIn("C172", rows[1])
+
+    def run_main(self, folder, error):
+        """Run main() on two updates, the first without speed or track, then raise error."""
+        site = dl.Site(REF[0], REF[1], REF[2], 180.0, 10.0, 90.0, 2.45e9)
+        msg = {"hex": "abc123", "now": 1_766_400_000.0, "lat": REF[0] - 0.01, "lon": REF[1],
+               "alt_geom": (REF[2] + 500) / dl.FT}
+
+        def feed():
+            yield msg
+            yield msg | {"now": msg["now"] + 1, "gs": 140, "track": 0}
+            raise error
+
+        built = (dl.Logger(site, folder, 15_000), feed())
+        with mock.patch.object(dl, "load_config"), mock.patch.object(dl, "build", return_value=built), \
+                contextlib.redirect_stderr(io.StringIO()):
+            dl.main(["--config", "unused"])
+
+    def read(self, folder, stem):
+        name, = (n for n in os.listdir(folder) if n.startswith(stem))
+        with open(os.path.join(folder, name), newline="") as f:
+            return list(csv.DictReader(f))
+
+    def test_missing_speed_and_ctrl_c(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.run_main(d, KeyboardInterrupt())   # must not raise
+            first, second = self.read(d, "positions")
+            self.assertEqual((first["range_rate_mps"], first["doppler_hz"]), ("", ""))
+            self.assertGreater(int(second["doppler_hz"]), 0)
+            row, = self.read(d, "passes")
+            self.assertEqual(row["peak_doppler_in_beam_hz"], second["doppler_hz"])
+
+    def test_error_still_saves_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(RuntimeError):
+                self.run_main(d, RuntimeError("boom"))
+            self.assertEqual(len(self.read(d, "passes")), 1)
 
 
 if __name__ == "__main__":
