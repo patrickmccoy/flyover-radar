@@ -6,7 +6,8 @@ ATSC 3.0 stations have no such tone. This script reports which channels have a p
 far the noise beside it lies below it, which limits how faint an echo could be seen.
 
 It only receives. It runs the ``rtl_sdr`` program that comes with the driver, so it needs just
-Python 3.11+ and numpy. An RTL-SDR Blog V4 needs a driver with V4 support (see the README).
+Python 3.11+ and numpy. It works with an RTL-SDR Blog V3 or V4; a V4 needs a driver with V4
+support (see the README).
 
     python passive/pilot_scan.py --list
     python passive/pilot_scan.py
@@ -201,7 +202,10 @@ def list_devices(tool: str) -> list[tuple[int, str, str]]:
 
 
 def choose_device(devices: list[tuple[int, str, str]], wanted: int | None) -> tuple[int, str]:
-    """Pick the dongle. Never guesses: other dongles may belong to an ADS-B receiver."""
+    """Pick the dongle: the only V4, or else a V3 if it is the only dongle connected.
+
+    A V3 reports the same name as many generic dongles, so it is not picked from among several,
+    nor if its serial marks it as an ADS-B receiver's (1090 or 978 MHz)."""
     if not devices:
         raise ScanError("No RTL-SDR found. Check that it is plugged in, and that this user may use it.")
     if wanted is not None:
@@ -212,7 +216,11 @@ def choose_device(devices: list[tuple[int, str, str]], wanted: int | None) -> tu
     v4 = [d for d in devices if re.search(r"Blog V4\b", d[1])]
     if len(v4) == 1:
         return v4[0][0], v4[0][1]
-    raise ScanError(f"Found {len(v4)} RTL-SDR Blog V4 dongles, so choose one with --device "
+    if len(devices) == 1:
+        index, name, serial = devices[0]
+        if re.search(r"Blog V3\b|RTL2838UHIDIR", name) and not re.fullmatch(r"0*(1090|978)", serial):
+            return index, name
+    raise ScanError("Cannot tell which dongle to use, so choose one with --device "
                     "(run --list to see them). Do not pick one that ADS-B uses.")
 
 
@@ -232,7 +240,9 @@ def capture(tool: str, device: int, name: str, ch: int, seconds: float, gain: fl
     if re.search(r"Blog V4\b", name) and "Blog V4 Detected" not in log:
         raise ScanError("The installed RTL-SDR driver does not support the Blog V4, so frequencies would "
                         "be wrong. Install the driver as described in the README.")
-    if "PLL not locked" in log:
+    # On a V3 the driver first tunes while the tuner is in standby, which never locks, then restarts
+    # the tuner and tunes again. Only what follows that restart counts.
+    if "PLL not locked" in log.rpartition("Disabled direct sampling mode")[2]:
         print(f"  channel {ch}: tuner reported 'PLL not locked', treat this row with care", file=sys.stderr)
     raw = np.frombuffer(p.stdout, dtype=np.uint8)
     if raw.size < 2 * samples:
@@ -284,7 +294,7 @@ def print_table(results: list[Result]) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--list", action="store_true", help="show the connected dongles and quit")
-    ap.add_argument("--device", type=int, help="dongle index from --list (default: the only Blog V4)")
+    ap.add_argument("--device", type=int, help="dongle index from --list (default: the only V4, or a lone V3)")
     ap.add_argument("--channels", default="2-36", help="RF channels, such as 7,9,14-36 (default: 2-36)")
     ap.add_argument("--seconds", type=float, default=5.0, help="listening time per channel (default: 5)")
     ap.add_argument("--max-gain", type=float, default=40.2, help="gain to start from, in dB (default: 40.2)")

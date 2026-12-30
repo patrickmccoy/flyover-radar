@@ -50,18 +50,20 @@ Setup:
 A possible receive-only experiment: listen to a TV station's steady pilot tone and look for the
 Doppler-shifted echoes of aircraft beside it. Only ATSC 1.0 stations send a pilot, ATSC 3.0
 stations do not. `pilot_scan.py` checks whether any usable pilot can be received, before
-anything else is built. It needs an RTL-SDR and a TV antenna. A TV antenna's F connector
+anything else is built. It needs an RTL-SDR Blog V3 or V4 and a TV antenna. A TV antenna's F connector
 needs an adapter to the dongle's SMA socket.
 
-1. **Driver.** An RTL-SDR Blog V4 needs a driver that supports it. Follow the
+1. **Driver.** A V3 works with any `librtlsdr` that provides `rtl_sdr`. An RTL-SDR Blog V4 needs a
+   driver that supports it. Follow the
    [V4 guide](https://www.rtl-sdr.com/V4). Its first step removes the existing `librtlsdr`, so on a
    machine that already runs ADS-B or other SDR software, check what depends on it first, or use
    a different computer. The scan stops with a message if the driver does not recognise the V4.
 2. **Check the dongle:** `python passive/pilot_scan.py --list`
 3. **Scan:** `python passive/pilot_scan.py --csv pilot_scan.csv` (RF channels 2 to 36, about 5 to 10 minutes)
 
-The scan uses the V4 if there is exactly one, and otherwise asks for `--device`, so it does not
-take a dongle that ADS-B needs. `--stations stations.csv` (columns `channel,station`) adds names
+The scan uses the V4 if there is exactly one, or a V3 if it is the only dongle connected. Otherwise,
+or if a lone V3's serial is 1090 or 978, it asks for `--device`, so it does not take a dongle that
+ADS-B needs. `--stations stations.csv` (columns `channel,station`) adds names
 to the table. Channels are RF channels, which often differ from the number a TV shows. Git ignores `pilot_scan*.csv` and `stations*.csv`,
 because a list of receivable stations hints at where the receiver is.
 
@@ -81,6 +83,6 @@ pilot is therefore necessary for detecting aircraft, but does not prove it will 
 
 ## Tests
 
-`python -m unittest discover -s tests` (16 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
+`python -m unittest discover -s tests` (17 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
 clutter cancellation, range limits, beam geometry, Doppler prediction, pass summaries. Pilot scan: channel
 plan, verdicts on simulated signals, gain control, dongle choice, and a full run against a stand-in for `rtl_sdr`).
