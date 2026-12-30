@@ -7,6 +7,8 @@ passes-*.csv
 # Which TV stations are receivable also hints at the location
 pilot_scan*.csv
 stations*.csv
+recordings/
+*.c64
 
 # Recordings and generated plots
 *.wav

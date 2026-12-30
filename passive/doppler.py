@@ -1,0 +1,458 @@
+"""Record a TV pilot carrier and look for the Doppler-shifted echoes of aircraft beside it.
+
+Two steps:
+
+    python passive/doppler.py record --channel 29 --minutes 30
+    python passive/doppler.py plot recordings/NAME.c64 --config adsb/config.toml \\
+        --positions adsb_log/positions-2026-01-01.csv
+
+``record`` keeps only a 2 kHz slice around the pilot (about 58 MB an hour), so long recordings are
+fine. ``plot`` removes the station's direct signal and draws Doppler against time. Given the ADS-B
+log, it also draws where each aircraft's echo should be and measures whether anything is there.
+
+Receive only. Needs numpy, matplotlib (for ``plot``) and the ``rtl_sdr`` program.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "adsb"))
+
+import departure_logger as dl  # noqa: E402
+import pilot_scan as ps  # noqa: E402
+
+STAGES = (64, 8)                            # decimation: 1.024 MHz -> 16 kHz -> 2 kHz
+FS_OUT = ps.FS // (STAGES[0] * STAGES[1])   # 2000 Hz
+PILOT_TRACK_HZ = 200                        # how far the dongle's frequency may drift
+MIN_DOPPLER_HZ = 15.0                       # closer to the pilot than this, its own noise dominates
+MATCH_SCORE = 5.0                           # an aircraft scoring at least this counts as a match
+
+
+# -------------------------------------------------------------------------- record
+
+class Decimator:
+    """ps.decimate for a continuous stream: carries the filter's tail from chunk to chunk."""
+
+    def __init__(self, factor: int, blocks: int = 16) -> None:
+        self.factor, self.blocks = factor, blocks
+        self.tail = np.zeros((blocks - 1) * factor, np.complex64)
+
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        x = np.concatenate([self.tail, x])
+        self.tail = x[-self.tail.size:]
+        return ps.decimate(x, self.factor, self.blocks).astype(np.complex64)
+
+
+class PilotFilter:
+    """Turns one-second blocks of raw dongle samples into 2 kHz samples centred on the pilot."""
+
+    def __init__(self, offset_hz: float) -> None:
+        # A whole number of Hz, so the shift repeats exactly every second.
+        f = ps.TUNE_OFFSET_HZ - round(offset_hz)
+        self.osc = np.exp(2j * np.pi * ((f * np.arange(ps.FS)) % ps.FS) / ps.FS).astype(np.complex64)
+        self.stages = [Decimator(n) for n in STAGES]
+
+    def __call__(self, raw: np.ndarray) -> np.ndarray:
+        x = ((raw.astype(np.float32) - 127.5) / 127.5).view(np.complex64) * self.osc
+        for stage in self.stages:
+            x = stage(x)
+        return x
+
+
+def read_blocks(pipe, out: queue.Queue) -> None:
+    """Move one-second blocks from the dongle to the queue, so that slow processing never stalls it."""
+    while True:
+        data = pipe.read(2 * ps.FS)
+        out.put((time.time(), data))
+        if len(data) < 2 * ps.FS:
+            return
+
+
+def record(a: argparse.Namespace) -> int:
+    tool = shutil.which(a.rtl_sdr)
+    if not tool:
+        raise ps.ScanError("The rtl_sdr program is not installed. The README has the driver steps.")
+    device, name = ps.choose_device(ps.list_devices(tool), a.device)
+
+    print(f"Using device {device}: {name}. Checking channel {a.channel}.")
+    raw, gain = ps.capture_without_overload(
+        lambda g: ps.capture(tool, device, name, a.channel, 4, g, a.ppm), a.max_gain)
+    probe = ps.analyse(raw, a.channel, gain)
+    if probe.tone_db < ps.DETECT_DB:
+        raise ps.ScanError(f"No pilot found on channel {a.channel}. Run pilot_scan.py to find one.")
+    # One step below the scan's choice, so the signal can rise without clipping.
+    gain = next((g for g in ps.GAINS if g < gain), gain)
+    print(f"Pilot found {probe.offset_hz:+.0f} Hz from nominal, headroom {probe.headroom_db:.0f} dB. "
+          f"Recording {a.minutes:g} minutes at {gain} dB gain. Ctrl-C stops early and keeps the data.")
+
+    os.makedirs(a.dir, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = os.path.join(a.dir, f"ch{a.channel}-{stamp}.c64")
+    pilot_hz = ps.pilot_hz(a.channel) + round(probe.offset_hz)
+    meta = {"channel": a.channel, "pilot_hz": pilot_hz, "fs": FS_OUT, "gain_db": gain, "start_utc": None}
+
+    cmd = [tool, "-d", str(device), "-f", str(round(ps.pilot_hz(a.channel) + ps.TUNE_OFFSET_HZ)),
+           "-s", str(ps.FS), "-g", str(gain), "-p", str(a.ppm), "-"]
+    filt = PilotFilter(probe.offset_hz)
+    blocks: queue.Queue = queue.Queue()
+    clipped, seconds, start, lag = 0.0, 0, math.inf, 0.0
+    status = 0
+    with open(path + ".log", "w+b") as log, open(path, "wb") as out:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=log)
+        threading.Thread(target=read_blocks, args=(proc.stdout, blocks), daemon=True).start()
+        try:
+            while seconds < a.minutes * 60:
+                arrived, data = blocks.get(timeout=20)
+                if len(data) < 2 * ps.FS:
+                    raise queue.Empty
+                block = np.frombuffer(data, np.uint8)
+                filt(block).tofile(out)
+                clipped += ps.clip_fraction(block)
+                seconds += 1
+                # The least delayed block gives the best estimate of when the first sample was taken.
+                start = min(start, arrived - seconds)
+                lag = arrived - seconds - start
+                meta["start_utc"] = start
+                if seconds == 1 or seconds % 60 == 0:
+                    write_meta(path, meta)      # so that a crash leaves a usable recording
+                    out.flush()
+                    print(f"  {seconds / 60:.0f} min recorded", file=sys.stderr)
+        except KeyboardInterrupt:
+            print("\nStopped early.", file=sys.stderr)
+        except queue.Empty:
+            status = 1
+            log.seek(0)
+            print(f"\nThe dongle stopped after {seconds} s. rtl_sdr said:\n"
+                  f"{log.read().decode(errors='replace').strip()}", file=sys.stderr)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    if not seconds:
+        for f in (path, path + ".log"):
+            os.remove(f)
+        return 1
+    write_meta(path, meta)
+    if clipped / seconds > ps.CLIP_LIMIT:
+        print("The signal overloaded the dongle. Record again with a lower --max-gain.")
+    if lag > 0.5:
+        print(f"About {lag:.1f} s of samples went missing, so later times are off by up to that much. "
+              "Close other programs and record again.")
+    print(f"Saved {seconds} s to {path}")
+    return status
+
+
+def meta_path(path: str) -> str:
+    return os.path.splitext(path)[0] + ".json"
+
+
+def write_meta(path: str, meta: dict) -> None:
+    with open(meta_path(path), "w") as f:
+        json.dump(meta, f, indent=1)
+
+
+# ------------------------------------------------------------------------- process
+
+def remove_pilot(x: np.ndarray, fs: int) -> np.ndarray:
+    """Follow the pilot's frequency and phase, and return what is left relative to it.
+
+    The result is 0 where only the pilot exists; an echo 50 dB below the pilot has power -50 dB.
+    Dividing by the pilot also cancels the dongle's frequency drift, which the echo shares."""
+    n = x.size // fs
+    rows = x[:n * fs].reshape(n, fs)
+    spec = np.abs(np.fft.fft(rows * np.hanning(fs), axis=1))
+    f = np.fft.fftfreq(fs, 1 / fs)
+    spec[:, np.abs(f) > PILOT_TRACK_HZ] = 0
+    k = spec.argmax(axis=1)
+    i = np.arange(n)
+    left, mid, right = spec[i, k - 1], spec[i, k], spec[i, (k + 1) % fs]
+    freq = f[k] + 0.5 * (left - right) / np.minimum(left - 2 * mid + right, -1e-30)
+    t = np.arange(n * fs) / fs
+    phase = 2 * np.pi * np.cumsum(np.interp(t, i + 0.5, freq)) / fs
+    y = x[:n * fs] * np.exp(-1j * phase)
+    step = fs // 10     # what remains varies slowly, so average it over 0.1 s
+    ref = y.reshape(-1, step).mean(axis=1)
+    tr = (np.arange(ref.size) + 0.5) * step / fs
+    ref = np.interp(t, tr, ref.real) + 1j * np.interp(t, tr, ref.imag)
+    level = np.median(np.abs(ref))
+    return y * ref.conj() / np.maximum(np.abs(ref) ** 2, (0.1 * level) ** 2) - 1
+
+
+@dataclass
+class DopplerMap:
+    times: np.ndarray       # seconds from the start of the recording, middle of each window
+    freqs: np.ndarray       # Hz from the pilot; positive = path getting shorter
+    ratio: np.ndarray       # [times, freqs] power over the usual background at that frequency
+    floor_db: float         # background in one bin, relative to the pilot
+
+
+def doppler_map(x: np.ndarray, fs: int, window_s: float, max_hz: float) -> DopplerMap:
+    y = remove_pilot(x, fs)
+    nwin = int(round(window_s * fs))
+    hop = nwin // 2
+    win = np.hanning(nwin)
+    starts = np.arange(0, y.size - nwin + 1, hop)
+    f = np.fft.fftshift(np.fft.fftfreq(nwin, 1 / fs))
+    keep = np.abs(f) <= max_hz
+    power = np.empty((starts.size, int(keep.sum())), np.float32)
+    for i, s in enumerate(starts):
+        power[i] = np.abs(np.fft.fftshift(np.fft.fft(y[s:s + nwin] * win))[keep] / win.sum()) ** 2
+    # Median to mean for noise power is ln 2.
+    background = np.median(power, axis=0) / math.log(2) + 1e-30
+    side = np.abs(f[keep]) > MIN_DOPPLER_HZ
+    return DopplerMap((starts + nwin / 2) / fs, f[keep], power / background,
+                      10 * math.log10(float(np.median(background[side]))))
+
+
+# --------------------------------------------------------------------------- ADS-B
+
+@dataclass
+class Track:
+    label: str
+    times: np.ndarray       # seconds from the start of the recording
+    doppler: np.ndarray     # predicted, Hz
+    range_m: np.ndarray     # aircraft to receiver
+    height_m: np.ndarray
+
+
+def read_tracks(paths: list[str], house: dl.Site, tower: dl.Site, start_utc: float,
+                duration_s: float, max_range_m: float) -> list[Track]:
+    """Predict the Doppler shift of every logged aircraft for the path tower -> aircraft -> house."""
+    points = defaultdict(list)
+    names: dict[str, str] = {}
+    for path in paths:
+        with open(path, newline="") as f:
+            for row in csv.DictReader(f):
+                # The log drops fractions of a second, so add the average loss.
+                t = datetime.fromisoformat(row["utc"]).timestamp() + 0.5 - start_utc
+                if not 0 <= t <= duration_s or not row["gs_kt"] or not row["track_deg"]:
+                    continue
+                args = (float(row["lat"]), float(row["lon"]), float(row["alt_ft"]) * dl.FT,
+                        float(row["gs_kt"]), float(row["track_deg"]), float(row["vrate_fpm"] or 0))
+                rx, tx = dl.geometry(house, *args), dl.geometry(tower, *args)
+                if rx.range_m > max_range_m:
+                    continue
+                shift = -(rx.range_rate_mps + tx.range_rate_mps) * house.fc_hz / dl.C
+                points[row["hex"]].append((t, shift, rx.range_m, rx.height_m))
+                names[row["hex"]] = f"{row['flight'] or row['hex']} {row['type']}".strip()
+    tracks = []
+    for hexid, pts in points.items():
+        pts.sort()
+        arr = np.array(pts)
+        # A gap of more than 15 s is a separate pass.
+        for part in np.split(arr, np.nonzero(np.diff(arr[:, 0]) > 15)[0] + 1):
+            _, first = np.unique(part[:, 0], return_index=True)
+            part = part[first]
+            if part[-1, 0] - part[0, 0] >= 5:
+                tracks.append(Track(names[hexid], *part.T))
+    return sorted(tracks, key=lambda tr: tr.times[0])
+
+
+def score_track(m: DopplerMap, tr: Track) -> tuple[float, float] | None:
+    """Average power along the predicted curve, and how unusual that is.
+
+    The same curve is moved to other times and frequencies in the recording to learn what chance
+    gives. Returns (dB above background, score in standard deviations), or None if too short."""
+    n = m.times.size
+    sel = np.nonzero((m.times >= tr.times[0]) & (m.times <= tr.times[-1]))[0]
+    want = np.interp(m.times[sel], tr.times, tr.doppler)
+    df = m.freqs[1] - m.freqs[0]
+    # Strongest cell within +-2 bins, to allow for timing and position errors.
+    # Capped, so that one burst of interference cannot make a match by itself.
+    padded = np.pad(np.minimum(m.ratio, 30.0), ((0, 0), (2, 2)))
+    near = np.max([padded[:, i:i + m.freqs.size] for i in range(5)], axis=0)
+
+    def mean_along(dt: int, shift_hz: float) -> float:
+        f = want + shift_hz
+        ok = (np.abs(f) >= MIN_DOPPLER_HZ) & (np.abs(f) <= m.freqs[-1])
+        if ok.sum() < 10:
+            return math.nan
+        col = np.rint((f[ok] - m.freqs[0]) / df).astype(int)
+        return float(near[(sel[ok] + dt) % n, np.clip(col, 0, m.freqs.size - 1)].mean())
+
+    value = mean_along(0, 0.0)
+    if math.isnan(value):
+        return None
+    step = max(len(sel) // 2, 1)
+    controls = [mean_along(dt, s) for dt in range(0, n, max(step, n // 60))
+                for s in (-90, -60, -30, 0, 30, 60, 90)
+                if s or step <= dt <= n - step]
+    controls = np.array([c for c in controls if not math.isnan(c)])
+    if controls.size < 20:
+        return None
+    mid = float(np.median(controls))
+    sd = 1.4826 * float(np.median(np.abs(controls - mid))) + 1e-12
+    return 10 * math.log10(value / mid), (value - mid) / sd
+
+
+# ---------------------------------------------------------------------------- plot
+
+INK, MUTED = "#191919", "#666666"
+RAMP = ("#ffffff", "#9ec5f4", "#257de0", "#0d366b")      # one hue, light to dark
+
+
+def draw(m: DopplerMap, tracks: list[Track], channel: int, start_utc: float,
+         t0: float, t1: float, path: str) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import LinearSegmentedColormap
+    from matplotlib.ticker import FuncFormatter
+
+    rows = 2 if tracks else 1
+    fig, axes = plt.subplots(rows, 1, figsize=(13, 4.2 * rows), sharex=True, sharey=True, squeeze=False,
+                             layout="constrained", facecolor="white")
+    axes = axes[:, 0]
+    sel = (m.times >= t0) & (m.times <= t1)
+    db = 10 * np.log10(np.maximum(m.ratio[sel], 1e-3))
+    df = m.freqs[1] - m.freqs[0]
+    im = axes[0].imshow(db.T, origin="lower", aspect="auto", vmin=3, vmax=18,
+                        cmap=LinearSegmentedColormap.from_list("echo", RAMP),
+                        extent=(m.times[sel][0], m.times[sel][-1], m.freqs[0] - df / 2, m.freqs[-1] + df / 2))
+    axes[0].set_title(f"Received beside the channel {channel} pilot", loc="left", color=INK, fontsize=11)
+    bar = fig.colorbar(im, ax=axes[0], pad=0.01, aspect=30)
+    bar.set_label("dB above background", color=MUTED)
+    bar.outline.set_visible(False)
+    bar.ax.tick_params(colors=MUTED)
+    if tracks:
+        ax = axes[1]
+        ax.set_title("Where ADS-B says echoes should be", loc="left", color=INK, fontsize=11)
+        for tr in tracks:
+            if tr.times[-1] < t0 or tr.times[0] > t1:
+                continue
+            ax.plot(tr.times, tr.doppler, color=RAMP[2], lw=2)
+            i = int(tr.range_m.argmin())
+            if t0 <= tr.times[i] <= t1:
+                ax.plot(tr.times[i], tr.doppler[i], "o", ms=8, color=RAMP[2], mec="white", mew=2)
+                ax.annotate(f"{tr.label}\n{tr.range_m[i] / 1000:.1f} km away", (tr.times[i], tr.doppler[i]),
+                            xytext=(8, 6), textcoords="offset points", color=INK, fontsize=8, annotation_clip=True)
+    for ax in axes:
+        ax.set_ylabel("Doppler shift (Hz)", color=MUTED)
+        ax.tick_params(colors=MUTED, length=0)
+        ax.grid(axis="y", color="#e5e5e5", lw=0.8)
+        ax.set_axisbelow(True)
+        for s in ax.spines.values():
+            s.set_visible(False)
+    axes[0].set_xlim(t0, t1)
+    axes[0].set_ylim(m.freqs[0], m.freqs[-1])
+    axes[-1].xaxis.set_major_formatter(FuncFormatter(
+        lambda t, _: datetime.fromtimestamp(start_utc + t).strftime("%H:%M:%S")))
+    axes[-1].set_xlabel("Local time", color=MUTED)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def load_sites(config: str, channel: int, pilot_hz: float) -> tuple[dl.Site, dl.Site]:
+    cfg = dl.load_config(config)
+    try:
+        h, t = cfg["site"], cfg["tv"][str(channel)]
+        house = dl.Site(h["lat"], h["lon"], h["alt_hae_m"], 0, 0, 0, pilot_hz)
+        tower = dl.Site(t["lat"], t["lon"], t["alt_hae_m"], 0, 0, 0, pilot_hz)
+    except KeyError as e:
+        raise ps.ScanError(f"{config} has no {e} entry. It needs [site] and [tv.{channel}] sections, "
+                           "as in config.example.toml.")
+    return house, tower
+
+
+def plot(a: argparse.Namespace) -> int:
+    if bool(a.config) != bool(a.positions):
+        raise ps.ScanError("--config and --positions go together.")
+    with open(meta_path(a.recording)) as f:
+        meta = json.load(f)
+    x = np.fromfile(a.recording, np.complex64)[meta["fs"]:]     # the first second holds start-up noise
+    start = meta["start_utc"] + 1.0
+    duration = x.size / meta["fs"]
+    if duration < 10:
+        raise ps.ScanError("The recording is too short to plot.")
+    m = doppler_map(x, meta["fs"], a.window, a.max_hz)
+    print(f"{duration / 60:.1f} minutes. Background in one {a.window:g} s window: "
+          f"{m.floor_db:.0f} dB relative to the pilot.")
+
+    tracks: list[Track] = []
+    if a.config:
+        house, tower = load_sites(a.config, meta["channel"], meta["pilot_hz"])
+        tracks = read_tracks(a.positions, house, tower, start, duration, a.max_range_km * 1000)
+        print(f"\n{len(tracks)} aircraft passes within {a.max_range_km:g} km in the ADS-B log.")
+        if tracks:
+            print(f"{'closest at':<11}{'aircraft':<16}{'range':>8}{'height':>9}{'echo':>9}{'score':>7}")
+        matches = 0
+        for tr in tracks:
+            i = int(tr.range_m.argmin())
+            s = score_track(m, tr)
+            when = datetime.fromtimestamp(start + tr.times[i]).strftime("%H:%M:%S")
+            text = f"{s[0]:>+6.1f} dB{s[1]:>7.1f}" if s else f"{'-':>9}{'-':>7}"
+            hit = bool(s and s[1] >= MATCH_SCORE)
+            matches += hit
+            print(f"{when:<11}{tr.label:<16}{tr.range_m[i] / 1000:>5.1f} km{tr.height_m[i]:>7.0f} m{text}"
+                  f"{'  MATCH' if hit else ''}")
+        if tracks:
+            print(f"\n{matches} of {len(tracks)} passes match. Echo is the average along the predicted curve, "
+                  "above what the same curve finds elsewhere\nin the recording. Score is that in "
+                  f"standard deviations; {MATCH_SCORE:g} or more is unlikely to be chance.")
+
+    base = os.path.splitext(a.recording)[0]
+    page = a.page_minutes * 60
+    pages = max(1, math.ceil((duration - 5) / page))
+    for i in range(pages):
+        path = f"{base}-{i + 1:02d}.png"
+        draw(m, tracks, meta["channel"], start, i * page, min((i + 1) * page, duration), path)
+        print(f"Saved {path}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="mode", required=True)
+    r = sub.add_parser("record", help="record a pilot with the dongle")
+    r.add_argument("--channel", type=int, required=True, choices=range(2, 37), metavar="2-36", help="RF channel")
+    r.add_argument("--minutes", type=float, default=30.0, help="default: 30")
+    r.add_argument("--device", type=int, help="dongle index from pilot_scan.py --list")
+    r.add_argument("--max-gain", type=float, default=40.2, help="gain to start from, in dB (default: 40.2)")
+    r.add_argument("--ppm", type=int, default=0, help="frequency correction (default: 0)")
+    r.add_argument("--dir", default="recordings", help="output folder (default: recordings)")
+    r.add_argument("--rtl-sdr", default="rtl_sdr", help="path of the rtl_sdr program")
+    p = sub.add_parser("plot", help="draw a recording and compare it with ADS-B")
+    p.add_argument("recording", help="the .c64 file")
+    p.add_argument("--config", help="config.toml with [site] and [tv.CHANNEL] positions")
+    p.add_argument("--positions", nargs="+", help="positions-*.csv files from departure_logger.py")
+    p.add_argument("--window", type=float, default=0.5, help="seconds per spectrum (default: 0.5)")
+    p.add_argument("--max-hz", type=float, default=300.0, help="largest Doppler shift shown (default: 300)")
+    p.add_argument("--max-range-km", type=float, default=5.0, help="ignore aircraft farther than this (default: 5)")
+    p.add_argument("--page-minutes", type=float, default=10.0, help="minutes per picture (default: 10)")
+    a = ap.parse_args(argv)
+    if a.mode == "record" and a.minutes <= 0:
+        ap.error("--minutes must be more than 0")
+    if a.mode == "plot" and not (0.1 <= a.window <= 4 and 50 <= a.max_hz <= 700 and a.page_minutes > 0):
+        ap.error("--window must be 0.1 to 4, --max-hz 50 to 700, and --page-minutes more than 0")
+    try:
+        return record(a) if a.mode == "record" else plot(a)
+    except (ps.ScanError, OSError, tomllib.TOMLDecodeError) as e:
+        print(f"\n{e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -20,6 +20,14 @@ beam_el_deg = 15.0           # degrees above the horizon
 beam_half_width_deg = 7.0    # about half the beamwidth of a 24 dBi grid dish
 fc_hz = 2.45e9               # radar centre frequency
 
+# Only for passive/doppler.py: the TV transmitter, one section per RF channel. Its position is
+# public (FCC or Wikipedia station pages), but which stations you use hints at where you are.
+# alt_hae_m is the antenna's height, and within 100 m is close enough.
+# [tv.29]
+# lat = 0.0
+# lon = 0.0
+# alt_hae_m = 0.0
+
 [feed]
 # Option 1: readsb JSON position stream from the stage 2 ultrafeeder container.
 mode = "json-stream"
