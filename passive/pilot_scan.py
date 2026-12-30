@@ -41,6 +41,8 @@ DOPPLER_HZ = (20, 300)      # where aircraft echoes would fall, either side of t
 DETECT_DB = 15.0            # tone must stand this far above the median 1 Hz bin. Pure noise reaches
                             # 11.6 dB on average in a 3 s capture (std 0.5) and 10.3 dB in 5 s.
 OCCUPIED_DB = 6.0           # channel power above the quietest channels in the same band
+STRONG_DB = 45.0            # headroom that shows a real station even if its band has no empty channel
+OFFSETS_HZ = (19_403, 22_697)   # the pilot offsets that some stations use
 CLIP_LIMIT = 0.001          # fraction of samples at full scale that counts as overload
 GAINS = (49.6, 40.2, 33.8, 28.0, 20.7, 14.4, 7.7, 2.7, 0.9)  # 0 would mean automatic gain
 
@@ -174,14 +176,15 @@ def classify(results: list[Result]) -> None:
             occupied = r.level_db - floor > OCCUPIED_DB
             tone = r.tone_db >= DETECT_DB
             nominal = abs(r.offset_hz) <= NOMINAL_HZ
+            known_offset = any(abs(r.offset_hz - o) <= NOMINAL_HZ for o in OFFSETS_HZ)
             if tone and nominal:
-                r.verdict = "PILOT" if occupied else "weak pilot"
-            elif tone and occupied:
+                r.verdict = "PILOT" if occupied or r.headroom_db >= STRONG_DB else "weak pilot"
+            elif tone and occupied and known_offset:
                 r.verdict = "offset pilot?"
+            elif occupied:      # ATSC 3.0 has weak tones of its own, away from the pilot's place
+                r.verdict = "signal, no pilot"
             elif tone:
                 r.verdict = "stray tone"
-            elif occupied:
-                r.verdict = "signal, no pilot"
             else:
                 r.verdict = "empty"
 

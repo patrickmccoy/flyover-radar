@@ -63,7 +63,7 @@ class AnalysisTests(unittest.TestCase):
             14: ("empty", {}, "empty"),
             15: ("vsb", {"offset_hz": 620.0}, "PILOT"),
             16: ("ofdm", {}, "signal, no pilot"),
-            17: ("vsb", {"density": 1e-10, "scale": 1.0}, "weak pilot"),
+            17: ("vsb", {"density": 1e-11, "scale": 1.0}, "weak pilot"),
             18: ("vsb", {"offset_hz": 19_403.0}, "offset pilot?"),
             19: ("tone", {"density": 1e-10, "offset_hz": -30_000.0}, "stray tone"),
             20: ("empty", {}, "empty"),
@@ -80,6 +80,17 @@ class AnalysisTests(unittest.TestCase):
         # ideal strong station: pilot -11.3 dB, data half-power there and spread over 5.38 MHz
         ideal = PILOT_DB + 10 * np.log10(DATA_BW) + 3.0
         self.assertAlmostEqual(results[1].headroom_db, ideal, delta=1.0)
+
+    def test_verdicts_when_few_channels_are_empty(self):
+        """Readings like a real scan's: a crowded band, and an ATSC 3.0 station with a tone of its own."""
+        def reading(ch, offset, headroom, level):
+            return ps.Result(ch, ps.pilot_hz(ch) / 1e6, offset_hz=offset, tone_db=headroom,
+                             headroom_db=headroom, level_db=level)
+        results = [reading(20, -148, 58, -98), reading(21, 80, 52, -98), reading(22, -71, 38, -97),
+                   reading(23, 33_000, 36, -61), reading(24, 22_000, 19, -98)]
+        ps.classify(results)
+        self.assertEqual([r.verdict for r in results],
+                         ["PILOT", "PILOT", "weak pilot", "signal, no pilot", "stray tone"])
 
     def test_gain_backs_off_when_clipping(self):
         tried = []

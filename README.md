@@ -70,8 +70,8 @@ because a list of receivable stations hints at where the receiver is.
 | Verdict | Meaning |
 | --- | --- |
 | `PILOT` | ATSC 1.0 station with a clear pilot: a candidate |
-| `weak pilot` | Tone in the right place, but the rest of the channel is hidden in noise: a distant station, or possibly interference |
-| `offset pilot?` | Occupied channel with a tone away from the nominal place; some stations are offset by 19.4 kHz |
+| `weak pilot` | Tone in the right place, but but faint: a distant station, or possibly interference |
+| `offset pilot?` | Occupied channel with a tone away from the nominal place; some stations are offset by 19.4 or 22.7 kHz |
 | `signal, no pilot` | Occupied without a pilot: probably ATSC 3.0 |
 | `stray tone` | Probably interference |
 | `empty` | Nothing received |
@@ -81,8 +81,29 @@ below it, in a 1 Hz bandwidth. The station's own data limits it to about 59 dB. 
 than that needs longer averaging, or an antenna that rejects the station's direct signal. A good
 pilot is therefore necessary for detecting aircraft, but does not prove it will work.
 
+## TV pilot Doppler (`passive/doppler.py`)
+
+Records one pilot and looks for aircraft echoes beside it, using the ADS-B log as the answer key.
+
+1. Aim the antenna at the aircraft, with the TV tower off to the side or behind. The less of the
+   station's direct signal it picks up, the fainter an echo can be seen.
+2. Add the tower's position to `adsb/config.toml` as a `[tv.CHANNEL]` section (see
+   `config.example.toml`), and leave `departure_logger.py` running.
+3. Record while aircraft pass: `python passive/doppler.py record --channel 29 --minutes 30`
+4. Compare: `python passive/doppler.py plot recordings/NAME.c64 --config adsb/config.toml --positions adsb_log/positions-DATE.csv`
+
+ADS-B logs are split by UTC date, so an evening recording may need two `--positions` files. Both
+computers need correct clocks, because a few seconds of error moves the predicted curve off the echo.
+
+The picture shows the received Doppler above the curves that ADS-B predicts. The table gives each
+pass a score: the average power along its predicted curve, compared with the same curve placed
+elsewhere in the recording. A score of 5 or more is marked `MATCH`. In simulation (a one-minute pass and a
+station with 58 dB headroom), echoes 50 dB below the pilot score about 17, 55 dB about 5, and 60 dB
+is missed. One match can be luck, so look for several. Passes with no echo should score near 0.
+
 ## Tests
 
-`python -m unittest discover -s tests` (17 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
+`python -m unittest discover -s tests` (23 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
 clutter cancellation, range limits, beam geometry, Doppler prediction, pass summaries. Pilot scan: channel
-plan, verdicts on simulated signals, gain control, dongle choice, and a full run against a stand-in for `rtl_sdr`).
+plan, verdicts on simulated signals, gain control, dongle choice, and a full run against a stand-in for `rtl_sdr`.
+Pilot Doppler: filtering, pilot removal, matching a simulated echo to its aircraft, recording and plotting).
