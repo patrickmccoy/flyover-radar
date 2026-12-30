@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 for sub in ("../passive", "../adsb", "."):
@@ -93,6 +94,15 @@ class ProcessingTests(unittest.TestCase):
         want = np.interp(65.0, tracks[0].times, tracks[0].doppler)
         self.assertGreater(want, 50)
         self.assertAlmostEqual(peak, want, delta=6)
+
+    def test_overlapping_aircraft_get_no_credit(self):
+        """A second aircraft predicted on the same curve must not claim the first one's echo."""
+        x, tracks = make_recording(-50)
+        m = dop.doppler_map(x, dop.FS_OUT, 0.5, 300)
+        real, ghost = tracks
+        twin = replace(real, hex="other")
+        self.assertIsNone(dop.score_track(m, twin, tracks))
+        self.assertGreater(dop.score_track(m, real, [real, ghost])[1], 2 * dop.MATCH_SCORE)
 
     def test_pilot_is_removed(self):
         x, _ = make_recording(-200)

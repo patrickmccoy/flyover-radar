@@ -45,6 +45,7 @@ FS_OUT = ps.FS // (STAGES[0] * STAGES[1])   # 4000 Hz
 USABLE = 0.4                                # the filter passes up to this fraction of the sample rate
 PILOT_LOST_DB = 20.0                        # the pilot normally stands 50 dB or more above the median
 MIN_DOPPLER_HZ = 15.0                       # closer to the pilot than this, its own noise dominates
+OVERLAP_HZ = 20.0                           # two aircraft predicted this close cannot be told apart
 MATCH_SCORE = 5.0                           # an aircraft scoring at least this counts as a match
 
 
@@ -248,6 +249,8 @@ class Track:
     doppler: np.ndarray     # predicted, Hz
     range_m: np.ndarray     # aircraft to receiver
     height_m: np.ndarray
+    az_deg: np.ndarray      # true bearing of the aircraft from the receiver
+    hex: str = ""
 
 
 def read_tracks(paths: list[str], house: dl.Site, tower: dl.Site, start_utc: float,
@@ -268,7 +271,7 @@ def read_tracks(paths: list[str], house: dl.Site, tower: dl.Site, start_utc: flo
                 if rx.range_m > max_range_m:
                     continue
                 shift = -(rx.range_rate_mps + tx.range_rate_mps) * house.fc_hz / dl.C
-                points[row["hex"]].append((t, shift, rx.range_m, rx.height_m))
+                points[row["hex"]].append((t, shift, rx.range_m, rx.height_m, rx.az_deg))
                 names[row["hex"]] = f"{row['flight'] or row['hex']} {row['type']}".strip()
     tracks = []
     for hexid, pts in points.items():
@@ -279,14 +282,15 @@ def read_tracks(paths: list[str], house: dl.Site, tower: dl.Site, start_utc: flo
             _, first = np.unique(part[:, 0], return_index=True)
             part = part[first]
             if part[-1, 0] - part[0, 0] >= 5:
-                tracks.append(Track(names[hexid], *part.T))
+                tracks.append(Track(names[hexid], *part.T, hexid))
     return sorted(tracks, key=lambda tr: tr.times[0])
 
 
-def score_track(m: DopplerMap, tr: Track) -> tuple[float, float] | None:
+def score_track(m: DopplerMap, tr: Track, others: list[Track] = ()) -> tuple[float, float] | None:
     """Average power along the predicted curve, and how unusual that is.
 
-    Uses only the part within twice the closest range, because an echo fades quickly beyond it.
+    Uses only the part within twice the closest range, because an echo fades quickly beyond it,
+    and only where none of the other aircraft should have nearly the same Doppler shift.
 
     The same curve is moved to other times and frequencies in the recording to learn what chance
     gives. Returns (dB above background, score in standard deviations), or None if too short."""
@@ -294,6 +298,12 @@ def score_track(m: DopplerMap, tr: Track) -> tuple[float, float] | None:
     sel = np.nonzero((m.times >= tr.times[0]) & (m.times <= tr.times[-1]))[0]
     sel = sel[np.interp(m.times[sel], tr.times, tr.range_m) <= 2 * tr.range_m.min()]
     want = np.interp(m.times[sel], tr.times, tr.doppler)
+    alone = np.ones(sel.size, bool)
+    for o in others:
+        if o.hex != tr.hex:
+            other = np.interp(m.times[sel], o.times, o.doppler, left=np.inf, right=np.inf)
+            alone &= np.abs(other - want) > OVERLAP_HZ
+    sel, want = sel[alone], want[alone]
     df = m.freqs[1] - m.freqs[0]
     # Strongest cell within +-2 bins, to allow for timing and position errors.
     # Capped, so that one burst of interference cannot make a match by itself.
@@ -311,7 +321,7 @@ def score_track(m: DopplerMap, tr: Track) -> tuple[float, float] | None:
     value = mean_along(0, 0.0)
     if math.isnan(value):
         return None
-    step = max(len(sel) // 2, 1)
+    step = max(int(sel[-1] - sel[0]) // 2, 1)
     controls = [mean_along(dt, s) for dt in range(0, n, max(step, n // 60))
                 for s in (-90, -60, -30, 0, 30, 60, 90)
                 if s or step <= dt <= n - step]
@@ -414,24 +424,26 @@ def plot(a: argparse.Namespace) -> int:
     tracks: list[Track] = []
     if a.config:
         house, tower = load_sites(a.config, meta["channel"], meta["pilot_hz"])
-        tracks = read_tracks(a.positions, house, tower, start, duration, a.max_range_km * 1000)
+        logged = read_tracks(a.positions, house, tower, start, duration, math.inf)
+        tracks = [t for t in logged if t.range_m.min() <= a.max_range_km * 1000]
         print(f"\n{len(tracks)} aircraft passes within {a.max_range_km:g} km in the ADS-B log.")
         if tracks:
-            print(f"{'closest at':<11}{'aircraft':<16}{'range':>8}{'height':>9}{'echo':>9}{'score':>7}")
+            print(f"{'closest at':<11}{'aircraft':<16}{'range':>8}{'bearing':>9}{'height':>9}{'echo':>9}{'score':>7}")
         matches = 0
         for tr in tracks:
             i = int(tr.range_m.argmin())
-            s = score_track(m, tr)
+            s = score_track(m, tr, logged)
             when = datetime.fromtimestamp(start + tr.times[i]).strftime("%H:%M:%S")
             text = f"{s[0]:>+6.1f} dB{s[1]:>7.1f}" if s else f"{'-':>9}{'-':>7}"
             hit = bool(s and s[1] >= MATCH_SCORE)
             matches += hit
-            print(f"{when:<11}{tr.label:<16}{tr.range_m[i] / 1000:>5.1f} km{tr.height_m[i]:>7.0f} m{text}"
+            print(f"{when:<11}{tr.label:<16}{tr.range_m[i] / 1000:>5.1f} km{tr.az_deg[i]:>8.0f}°{tr.height_m[i]:>7.0f} m{text}"
                   f"{'  MATCH' if hit else ''}")
         if tracks:
             print(f"\n{matches} of {len(tracks)} passes match. Echo is the average along the predicted curve, "
                   "above what the same curve finds elsewhere\nin the recording. Score is that in "
-                  f"standard deviations; {MATCH_SCORE:g} or more is unlikely to be chance.")
+                  f"standard deviations; {MATCH_SCORE:g} or more is unlikely to be chance.\n"
+                  "Moments when another aircraft should have the same Doppler are left out; - means too few remain.")
 
     base = os.path.splitext(a.recording)[0]
     page = a.page_minutes * 60
