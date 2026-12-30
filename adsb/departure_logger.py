@@ -33,6 +33,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+import aircraft_types
+
 C = 299_792_458.0
 FT = 0.3048
 KT = 1852.0 / 3600.0
@@ -230,6 +232,7 @@ class Logger:
     pass_timeout_s: float = 60.0
     geoid_offset_m: float = 0.0  # added to alt_baro when alt_geom is missing
     passes: dict[str, Pass] = field(default_factory=dict)
+    types: dict[str, str] = field(default_factory=dict)  # by hex, for feeds that leave the type out
 
     def __post_init__(self) -> None:
         os.makedirs(self.out_dir, exist_ok=True)
@@ -256,7 +259,7 @@ class Logger:
             return g
         in_beam = g.off_beam_deg <= self.site.beam_half_width_deg
         flight = (ac.get("flight") or "").strip()
-        actype = ac.get("t", "")
+        actype = ac.get("t") or self.types.get(hexid.lower(), "")
         self.pos_csv.write(ts, {
             "utc": iso(ts), "hex": hexid, "flight": flight, "type": actype, "alt_ft": alt_ft,
             "gs_kt": ac.get("gs"), "track_deg": ac.get("track"), "vrate_fpm": vrate, "lat": lat, "lon": lon,
@@ -329,6 +332,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--config", required=True)
     a = ap.parse_args(argv)
     logger, src = build(load_config(a.config))
+    logger.types = aircraft_types.load()
+    if not logger.types:
+        print("no aircraft database, so types may be blank: run python adsb/aircraft_types.py", file=sys.stderr)
     print(f"logging to {logger.out_dir}", file=sys.stderr)
     try:
         for ac in src:
