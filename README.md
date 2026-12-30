@@ -80,7 +80,10 @@ because a list of receivable stations hints at where the receiver is.
 
 **Headroom** is how far the noise beside the pilot (20 to 300 Hz away, where echoes fall) lies
 below it, in a 1 Hz bandwidth. The station's own data limits it to about 59 dB. An echo weaker
-than that needs longer averaging, or an antenna that rejects the station's direct signal. A good
+than that needs longer averaging, or an antenna that rejects the station's direct signal. **Level** is the
+station's strength at the antenna. Aircraft echoes compete with it, so among stations with similar
+distance and power, prefer the one with the lowest level. In one test, a station 30 dB stronger
+than another showed no aircraft at all. A good
 pilot is therefore necessary for detecting aircraft, but does not prove it will work.
 
 ## TV pilot Doppler (`passive/doppler.py`)
