@@ -47,13 +47,13 @@ def path_m(msg):
     return dl.geometry(site(HOUSE), *args).range_m + dl.geometry(site(TOWER), *args).range_m
 
 
-def make_recording(echo_db, seed=0):
+def make_recording(echo_db, seed=0, drift_hz=0.0):
     """Pilot with drifting frequency, noise, and one aircraft's echo. Returns the samples and the
     predicted tracks of that aircraft and of one that sent no echo."""
     rng = np.random.default_rng(seed)
     fs = dop.FS_OUT
     t = np.arange(SECONDS * fs) / fs
-    drift = np.cumsum(5 + 15 * np.sin(2 * np.pi * t / 300)) / fs
+    drift = np.cumsum(5 + 15 * np.sin(2 * np.pi * t / 300) + drift_hz * t / SECONDS) / fs
     real = list(flight(60, 60, 300))
     ghost = list(flight(150, 60, -400))
     times = np.array([m["now"] for m in real], float)
@@ -96,9 +96,24 @@ class ProcessingTests(unittest.TestCase):
 
     def test_pilot_is_removed(self):
         x, _ = make_recording(-200)
-        left = dop.remove_pilot(x, dop.FS_OUT)
+        left = dop.remove_pilot(x, dop.FS_OUT, dop.track_pilot(x, dop.FS_OUT))
         noise = 10 ** (FLOOR_DB_HZ / 10) * dop.FS_OUT
         self.assertAlmostEqual(float(np.mean(np.abs(left) ** 2)) / noise, 1.0, delta=0.1)
+
+    def test_large_drift(self):
+        """A real 30-minute recording outdoors drifted by 340 Hz."""
+        x, tracks = make_recording(-50, drift_hz=-600)
+        m = dop.doppler_map(x, dop.FS_OUT, 0.5, 300)
+        self.assertLess(m.floor_db, -52)
+        self.assertGreater(np.ptp(m.drift), 550)
+        self.assertGreater(dop.score_track(m, tracks[0])[1], 2 * dop.MATCH_SCORE)
+
+    def test_lost_pilot_is_reported(self):
+        x, _ = make_recording(-50)
+        rng = np.random.default_rng(1)
+        x[100 * dop.FS_OUT:] = 1e-4 * (rng.standard_normal((x.size - 100 * dop.FS_OUT, 2)) @ [1, 1j])
+        with self.assertRaisesRegex(ps.ScanError, "first at 100 s"):
+            dop.doppler_map(x, dop.FS_OUT, 0.5, 300)
 
     def test_filter_is_continuous_and_centred(self):
         """Block-by-block filtering keeps a tone 40 Hz above the pilot at 40 Hz, with no block edges."""

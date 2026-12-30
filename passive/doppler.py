@@ -6,7 +6,7 @@ Two steps:
     python passive/doppler.py plot recordings/NAME.c64 --config adsb/config.toml \\
         --positions adsb_log/positions-2026-01-01.csv
 
-``record`` keeps only a 2 kHz slice around the pilot (about 58 MB an hour), so long recordings are
+``record`` keeps only a 4 kHz slice around the pilot (about 115 MB an hour), so long recordings are
 fine. ``plot`` removes the station's direct signal and draws Doppler against time. Given the ADS-B
 log, it also draws where each aircraft's echo should be and measures whether anything is there.
 
@@ -40,9 +40,10 @@ sys.path.insert(0, os.path.join(HERE, "..", "adsb"))
 import departure_logger as dl  # noqa: E402
 import pilot_scan as ps  # noqa: E402
 
-STAGES = (64, 8)                            # decimation: 1.024 MHz -> 16 kHz -> 2 kHz
-FS_OUT = ps.FS // (STAGES[0] * STAGES[1])   # 2000 Hz
-PILOT_TRACK_HZ = 200                        # how far the dongle's frequency may drift
+STAGES = (64, 4)                            # decimation: 1.024 MHz -> 16 kHz -> 4 kHz
+FS_OUT = ps.FS // (STAGES[0] * STAGES[1])   # 4000 Hz
+USABLE = 0.4                                # the filter passes up to this fraction of the sample rate
+PILOT_LOST_DB = 20.0                        # the pilot normally stands 50 dB or more above the median
 MIN_DOPPLER_HZ = 15.0                       # closer to the pilot than this, its own noise dominates
 MATCH_SCORE = 5.0                           # an aircraft scoring at least this counts as a match
 
@@ -63,7 +64,7 @@ class Decimator:
 
 
 class PilotFilter:
-    """Turns one-second blocks of raw dongle samples into 2 kHz samples centred on the pilot."""
+    """Turns one-second blocks of raw dongle samples into 4 kHz samples centred on the pilot."""
 
     def __init__(self, offset_hz: float) -> None:
         # A whole number of Hz, so the shift repeats exactly every second.
@@ -174,22 +175,33 @@ def write_meta(path: str, meta: dict) -> None:
 
 # ------------------------------------------------------------------------- process
 
-def remove_pilot(x: np.ndarray, fs: int) -> np.ndarray:
-    """Follow the pilot's frequency and phase, and return what is left relative to it.
+def track_pilot(x: np.ndarray, fs: int) -> np.ndarray:
+    """The pilot's frequency in each second. It moves with the temperature of the dongle: 0.5 ppm,
+    or 300 Hz, is normal in the first half hour outdoors.
 
-    The result is 0 where only the pilot exists; an echo 50 dB below the pilot has power -50 dB.
-    Dividing by the pilot also cancels the dongle's frequency drift, which the echo shares."""
+    No echo comes near the pilot's strength, so it is simply the strongest tone."""
     n = x.size // fs
-    rows = x[:n * fs].reshape(n, fs)
-    spec = np.abs(np.fft.fft(rows * np.hanning(fs), axis=1))
+    spec = np.abs(np.fft.fft(x[:n * fs].reshape(n, fs) * np.hanning(fs), axis=1))
     f = np.fft.fftfreq(fs, 1 / fs)
-    spec[:, np.abs(f) > PILOT_TRACK_HZ] = 0
+    spec[:, np.abs(f) > USABLE * fs] = 0
     k = spec.argmax(axis=1)
     i = np.arange(n)
     left, mid, right = spec[i, k - 1], spec[i, k], spec[i, (k + 1) % fs]
-    freq = f[k] + 0.5 * (left - right) / np.minimum(left - 2 * mid + right, -1e-30)
+    lost = 20 * np.log10(mid / (np.median(spec, axis=1) + 1e-30) + 1e-30) < PILOT_LOST_DB
+    if lost.any():
+        raise ps.ScanError(f"The pilot disappeared for {lost.sum()} of {n} s, first at {lost.argmax()} s. "
+                           "Check the antenna connection, or that the dongle did not drift too far.")
+    return f[k] + 0.5 * (left - right) / np.minimum(left - 2 * mid + right, -1e-30)
+
+
+def remove_pilot(x: np.ndarray, fs: int, freq: np.ndarray) -> np.ndarray:
+    """Return what is left beside the pilot, relative to it. freq comes from track_pilot.
+
+    The result is 0 where only the pilot exists; an echo 50 dB below the pilot has power -50 dB.
+    Dividing by the pilot also cancels the dongle's frequency drift, which the echo shares."""
+    n = freq.size
     t = np.arange(n * fs) / fs
-    phase = 2 * np.pi * np.cumsum(np.interp(t, i + 0.5, freq)) / fs
+    phase = 2 * np.pi * np.cumsum(np.interp(t, np.arange(n) + 0.5, freq)) / fs
     y = x[:n * fs] * np.exp(-1j * phase)
     step = fs // 10     # what remains varies slowly, so average it over 0.1 s
     ref = y.reshape(-1, step).mean(axis=1)
@@ -205,10 +217,12 @@ class DopplerMap:
     freqs: np.ndarray       # Hz from the pilot; positive = path getting shorter
     ratio: np.ndarray       # [times, freqs] power over the usual background at that frequency
     floor_db: float         # background in one bin, relative to the pilot
+    drift: np.ndarray       # the pilot's frequency in each second, Hz
 
 
 def doppler_map(x: np.ndarray, fs: int, window_s: float, max_hz: float) -> DopplerMap:
-    y = remove_pilot(x, fs)
+    drift = track_pilot(x, fs)
+    y = remove_pilot(x, fs, drift)
     nwin = int(round(window_s * fs))
     hop = nwin // 2
     win = np.hanning(nwin)
@@ -222,7 +236,7 @@ def doppler_map(x: np.ndarray, fs: int, window_s: float, max_hz: float) -> Doppl
     background = np.median(power, axis=0) / math.log(2) + 1e-30
     side = np.abs(f[keep]) > MIN_DOPPLER_HZ
     return DopplerMap((starts + nwin / 2) / fs, f[keep], power / background,
-                      10 * math.log10(float(np.median(background[side]))))
+                      10 * math.log10(float(np.median(background[side]))), drift)
 
 
 # --------------------------------------------------------------------------- ADS-B
@@ -272,10 +286,13 @@ def read_tracks(paths: list[str], house: dl.Site, tower: dl.Site, start_utc: flo
 def score_track(m: DopplerMap, tr: Track) -> tuple[float, float] | None:
     """Average power along the predicted curve, and how unusual that is.
 
+    Uses only the part within twice the closest range, because an echo fades quickly beyond it.
+
     The same curve is moved to other times and frequencies in the recording to learn what chance
     gives. Returns (dB above background, score in standard deviations), or None if too short."""
     n = m.times.size
     sel = np.nonzero((m.times >= tr.times[0]) & (m.times <= tr.times[-1]))[0]
+    sel = sel[np.interp(m.times[sel], tr.times, tr.range_m) <= 2 * tr.range_m.min()]
     want = np.interp(m.times[sel], tr.times, tr.doppler)
     df = m.freqs[1] - m.freqs[0]
     # Strongest cell within +-2 bins, to allow for timing and position errors.
@@ -388,6 +405,11 @@ def plot(a: argparse.Namespace) -> int:
     m = doppler_map(x, meta["fs"], a.window, a.max_hz)
     print(f"{duration / 60:.1f} minutes. Background in one {a.window:g} s window: "
           f"{m.floor_db:.0f} dB relative to the pilot.")
+    print(f"The dongle's frequency drifted over a {np.ptp(m.drift):.0f} Hz range, which has been corrected.")
+    room = USABLE * meta["fs"] - float(np.abs(m.drift).max())
+    if room < a.max_hz:
+        print(f"That leaves Doppler shifts beyond {max(room, 0):.0f} Hz partly outside the recording. Let the "
+              "dongle run for 20 minutes before the next one.")
 
     tracks: list[Track] = []
     if a.config:
@@ -438,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--positions", nargs="+", help="positions-*.csv files from departure_logger.py")
     p.add_argument("--window", type=float, default=0.5, help="seconds per spectrum (default: 0.5)")
     p.add_argument("--max-hz", type=float, default=300.0, help="largest Doppler shift shown (default: 300)")
-    p.add_argument("--max-range-km", type=float, default=5.0, help="ignore aircraft farther than this (default: 5)")
+    p.add_argument("--max-range-km", type=float, default=10.0, help="ignore aircraft farther than this (default: 10)")
     p.add_argument("--page-minutes", type=float, default=10.0, help="minutes per picture (default: 10)")
     a = ap.parse_args(argv)
     if a.mode == "record" and a.minutes <= 0:
