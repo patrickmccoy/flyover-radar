@@ -262,7 +262,9 @@ class Logger:
             "gs_kt": ac.get("gs"), "track_deg": ac.get("track"), "vrate_fpm": vrate, "lat": lat, "lon": lon,
             "range_m": round(g.range_m), "ground_m": round(g.ground_m), "height_m": round(g.height_m),
             "az_deg": round(g.az_deg, 1), "el_deg": round(g.el_deg, 1), "off_beam_deg": round(g.off_beam_deg, 1),
-            "range_rate_mps": round(g.range_rate_mps, 1), "doppler_hz": round(g.doppler_hz),
+            # unknown when the update has no ground speed or track
+            "range_rate_mps": "" if math.isnan(g.range_rate_mps) else round(g.range_rate_mps, 1),
+            "doppler_hz": "" if math.isnan(g.doppler_hz) else round(g.doppler_hz),
             "in_beam": int(in_beam),
         })
         p = self.passes.get(hexid)
@@ -332,9 +334,13 @@ def main(argv: list[str] | None = None) -> None:
         for ac in src:
             logger.handle(ac)
     except KeyboardInterrupt:
-        logger.expire(time.time(), force=True)
+        print("\nstopped", file=sys.stderr)
     finally:
-        logger.close()
+        # Also after an error: save the passes still in progress.
+        try:
+            logger.expire(time.time(), force=True)
+        finally:
+            logger.close()
 
 
 if __name__ == "__main__":
