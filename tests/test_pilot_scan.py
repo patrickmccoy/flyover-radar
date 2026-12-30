@@ -4,9 +4,11 @@ import contextlib
 import io
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "passive"))
@@ -97,12 +99,31 @@ class DeviceTests(unittest.TestCase):
     def test_choice(self):
         self.assertEqual(ps.choose_device([self.ADSB, self.V4], None)[0], 1)
         self.assertEqual(ps.choose_device([self.ADSB, self.V4], 0)[0], 0)
+        v3 = (0, "Realtek, RTL2838UHIDIR", "00000001")
+        self.assertEqual(ps.choose_device([v3], None)[0], 0)
+        self.assertEqual(ps.choose_device([v3, self.V4], None)[0], 1)
         two = (2, "RTLSDRBlog, Blog V4", "00000002")
         v4l = (0, "RTLSDRBlog, Blog V4L", "00000003")
-        for devices, wanted in (([], None), ([self.ADSB], None), ([v4l], None),
+        for devices, wanted in (([], None), ([self.ADSB], None), ([v4l], None), ([self.ADSB, (1, *v3[1:])], None),
                                 ([self.V4, two], None), ([self.V4], 5)):
             with self.assertRaises(ps.ScanError):
                 ps.choose_device(devices, wanted)
+
+
+class PllWarningTests(unittest.TestCase):
+    def warning(self, log):
+        done = subprocess.CompletedProcess([], 0, bytes(2 * int(3.25 * ps.FS)), log.encode())
+        err = io.StringIO()
+        with mock.patch.object(ps.subprocess, "run", return_value=done), contextlib.redirect_stderr(err):
+            ps.capture("rtl_sdr", 0, "Realtek, RTL2838UHIDIR", 7, 3, 20.7, 0)
+        return err.getvalue()
+
+    def test_only_the_final_tune_counts(self):
+        unlocked = "[R82XX] PLL not locked!\n"
+        restart = "Enabled direct sampling mode, input 2\n" + unlocked + "Disabled direct sampling mode\n"
+        self.assertEqual(self.warning(restart), "")
+        self.assertIn("channel 7", self.warning(restart + unlocked))
+        self.assertIn("channel 7", self.warning(unlocked))
 
 
 @unittest.skipIf(os.name == "nt", "the stand-in is a script with a shebang line")
