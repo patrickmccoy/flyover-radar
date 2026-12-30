@@ -96,14 +96,14 @@ ADS-B logs are split by UTC date, so an evening recording may need two `--positi
 computers need correct clocks, because a few seconds of error moves the predicted curve off the echo.
 
 The picture shows the received Doppler above the curves that ADS-B predicts. The table gives each
-pass a score: the average power along its predicted curve, compared with the same curve placed
+pass a score: the average power along its predicted curve near the closest point, compared with the same curve placed
 elsewhere in the recording. A score of 5 or more is marked `MATCH`. In simulation (a one-minute pass and a
-station with 58 dB headroom), echoes 50 dB below the pilot score about 17, 55 dB about 5, and 60 dB
+station with 58 dB headroom), echoes 50 dB below the pilot score 10 to 20, 55 dB about 5, and 60 dB
 is missed. One match can be luck, so look for several. Passes with no echo should score near 0.
 
 ## Tests
 
-`python -m unittest discover -s tests` (25 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
+`python -m unittest discover -s tests` (27 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
 clutter cancellation, range limits, beam geometry, Doppler prediction, pass summaries. Pilot scan: channel
 plan, verdicts on simulated signals, gain control, dongle choice, and a full run against a stand-in for `rtl_sdr`.
 Pilot Doppler: filtering, pilot removal, matching a simulated echo to its aircraft, recording and plotting).
