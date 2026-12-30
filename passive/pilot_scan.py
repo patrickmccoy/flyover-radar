@@ -276,19 +276,21 @@ def read_stations(path: str) -> dict[int, str]:
 
 
 def print_table(results: list[Result]) -> None:
-    print(f"\n{'RF ch':>5} {'pilot MHz':>10}  {'verdict':<17}{'headroom':>9}{'offset':>10}{'gain':>7}  station")
+    print(f"\n{'RF ch':>5} {'pilot MHz':>10}  {'verdict':<17}{'headroom':>9}{'offset':>10}{'gain':>7}{'level':>8}  station")
     for r in sorted(results, key=lambda r: ("pilot" not in r.verdict.lower() or "no" in r.verdict,
                                             -r.headroom_db)):
         tone = r.tone_db >= DETECT_DB
         head = f"{r.headroom_db:.0f} dB" if tone else "-"
         off = f"{r.offset_hz:+.0f} Hz" if tone else "-"
         clip = "  OVERLOADED" if r.clipped > CLIP_LIMIT else ""
-        print(f"{r.channel:>5} {r.pilot_mhz:>10.4f}  {r.verdict:<17}{head:>9}{off:>10}{r.gain_db:>7.1f}  "
+        print(f"{r.channel:>5} {r.pilot_mhz:>10.4f}  {r.verdict:<17}{head:>9}{off:>10}{r.gain_db:>7.1f}{r.level_db:>8.0f}  "
               f"{r.station}{clip}")
     good = [r for r in results if r.verdict == "PILOT"]
     print(f"\n{len(good)} of {len(results)} channels have a clear ATSC 1.0 pilot.")
     print("Headroom is how far the noise beside the pilot lies below it, in 1 Hz. The station's own "
-          "data limits it to about 59 dB.")
+          "data limits it to about 59 dB.\n"
+          "Level is the station's strength at the antenna. Among stations with good headroom, a weaker one "
+          "hides fewer echoes.")
     if good:
         med = float(np.median([r.offset_hz / r.pilot_mhz for r in good]))
         print(f"Median offset of those pilots: {med:+.1f} ppm (mostly the dongle's own frequency error).")
