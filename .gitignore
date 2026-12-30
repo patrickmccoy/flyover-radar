@@ -8,6 +8,9 @@ passes-*.csv
 pilot_scan*.csv
 stations*.csv
 recordings/
+
+# Downloaded by adsb/aircraft_types.py
+aircraft.csv.gz*
 *.c64
 
 # Recordings and generated plots

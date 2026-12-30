@@ -37,6 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "adsb"))
 
+import aircraft_types  # noqa: E402
 import departure_logger as dl  # noqa: E402
 import pilot_scan as ps  # noqa: E402
 
@@ -254,7 +255,7 @@ class Track:
 
 
 def read_tracks(paths: list[str], house: dl.Site, tower: dl.Site, start_utc: float,
-                duration_s: float, max_range_m: float) -> list[Track]:
+                duration_s: float, max_range_m: float, types: dict[str, str] | None = None) -> list[Track]:
     """Predict the Doppler shift of every logged aircraft for the path tower -> aircraft -> house."""
     points = defaultdict(list)
     names: dict[str, str] = {}
@@ -272,7 +273,8 @@ def read_tracks(paths: list[str], house: dl.Site, tower: dl.Site, start_utc: flo
                     continue
                 shift = -(rx.range_rate_mps + tx.range_rate_mps) * house.fc_hz / dl.C
                 points[row["hex"]].append((t, shift, rx.range_m, rx.height_m, rx.az_deg))
-                names[row["hex"]] = f"{row['flight'] or row['hex']} {row['type']}".strip()
+                actype = row["type"] or (types or {}).get(row["hex"].lower(), "")
+                names[row["hex"]] = f"{row['flight'] or row['hex']} {actype}".strip()
     tracks = []
     for hexid, pts in points.items():
         pts.sort()
@@ -424,7 +426,7 @@ def plot(a: argparse.Namespace) -> int:
     tracks: list[Track] = []
     if a.config:
         house, tower = load_sites(a.config, meta["channel"], meta["pilot_hz"])
-        logged = read_tracks(a.positions, house, tower, start, duration, math.inf)
+        logged = read_tracks(a.positions, house, tower, start, duration, math.inf, aircraft_types.load())
         tracks = [t for t in logged if t.range_m.min() <= a.max_range_km * 1000]
         print(f"\n{len(tracks)} aircraft passes within {a.max_range_km:g} km in the ADS-B log.")
         if tracks:

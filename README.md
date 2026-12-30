@@ -43,7 +43,9 @@ Setup:
    and beam direction. Git ignores `config.toml` and the `adsb_log/` output, because both reveal
    where the house is. Keep them out of the repository.
 2. Make sure the stage 2 container publishes port 30047 (or use poll mode with the tar1090 URL).
-3. `python adsb/departure_logger.py --config adsb/config.toml`
+3. Port 30047 can leave out aircraft types. Run `python adsb/aircraft_types.py` once to download a public
+   database that fills them in. `passive/doppler.py` uses it too, also for older logs.
+4. `python adsb/departure_logger.py --config adsb/config.toml`
 
 ## TV pilot scan (`passive/`)
 
@@ -104,7 +106,7 @@ Where two aircraft should have nearly the same Doppler, that part counts for nei
 
 ## Tests
 
-`python -m unittest discover -s tests` (28 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
+`python -m unittest discover -s tests` (29 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
 clutter cancellation, range limits, beam geometry, Doppler prediction, pass summaries. Pilot scan: channel
 plan, verdicts on simulated signals, gain control, dongle choice, and a full run against a stand-in for `rtl_sdr`.
 Pilot Doppler: filtering, pilot removal, matching a simulated echo to its aircraft, recording and plotting).

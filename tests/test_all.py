@@ -2,6 +2,7 @@
 
 import contextlib
 import csv
+import gzip
 import io
 import math
 import os
@@ -120,6 +121,22 @@ class LoggerTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertIn("abc123", rows[1])
             self.assertIn("C172", rows[1])
+
+    def test_type_from_database(self):
+        site = dl.Site(REF[0], REF[1], REF[2], 180.0, 10.0, 7.0, 2.45e9)
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "db.csv.gz")
+            with gzip.open(db, "wt") as f:
+                f.write("ABC123;N1;C172;00;CESSNA;;\nABC124;N2;;00;;;\n")
+            types = dl.aircraft_types.load(db)
+            self.assertEqual(types, {"abc123": "C172"})
+            self.assertEqual(dl.aircraft_types.load(os.path.join(d, "missing")), {})
+            log = dl.Logger(site, d, 15_000, types=types)
+            msg = {"now": 1_766_400_000.0, "lat": REF[0], "lon": REF[1], "alt_geom": 8000}
+            for extra in ({"hex": "abc123"}, {"hex": "abc123", "t": "B738"}, {"hex": "abc124"}):
+                log.handle(msg | extra)
+            log.close()
+            self.assertEqual([r["type"] for r in self.read(d, "positions")], ["C172", "B738", ""])
 
     def run_main(self, folder, error):
         """Run main() on two updates, the first without speed or track, then raise error."""
