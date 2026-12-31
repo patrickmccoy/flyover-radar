@@ -45,6 +45,13 @@ Setup:
 2. Make sure the stage 2 container publishes port 30047 (or use poll mode with the tar1090 URL).
 3. `python adsb/departure_logger.py --config adsb/config.toml`
 
+## Passive radar documentation (`docs/`)
+
+The passive radar listens to a TV station and transmits nothing.
+[docs/passive-radar.md](docs/passive-radar.md) covers the setup, results so far, range and target size from
+the radar equation, and beam width. [docs/passive-radar-roadmap.md](docs/passive-radar-roadmap.md) covers
+improvements and the steps to a live radar display. `python passive/radar_equation.py` recalculates the numbers.
+
 ## TV pilot scan (`passive/`)
 
 A possible receive-only experiment: listen to a TV station's steady pilot tone and look for the
