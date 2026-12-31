@@ -10,7 +10,7 @@ In this order, because each step makes the next one measurable.
 
 | Step | Why | Likely gain |
 | --- | --- | --- |
-| 1. Build a rigid [mount](passive-radar.md#mount), away from metal, and mark the aim | Runs can be compared, and reflections no longer fill the blind spot | Unknown until tested |
+| 1. Use a rigid [mount](passive-radar.md#mount) away from metal (built), and mark and lock the aim (to do) | Runs can be compared, and reflections no longer fill the blind spot | Unknown until tested |
 | 2. Record two candidate stations back to back, 30 minutes each, without touching the panel | Finds the better station fairly | A few dB |
 | 3. Measure the [beam pattern](passive-radar.md#measuring-it) | Replaces the largest assumption in the range estimate | Shows where to aim |
 | 4. Re-aim for the lowest station level | Deepens the null | 24 dB rejection at 5° from the null, against 18 dB at 10° |

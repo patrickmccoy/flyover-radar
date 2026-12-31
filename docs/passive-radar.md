@@ -52,8 +52,15 @@ antenna is.
 
 ### Photos
 
-The first setup: the panel taped to a deck chair. It worked, but the panel is bent, its angle is unknown, it is
-easily knocked, and a metal grill stands right behind it.
+**Current mount:** a flat plywood board with a wooden prop, holding the panel's face 30° above the horizon.
+
+![White flat panel antenna taped to a sloping plywood board on a wooden table, cable at the bottom](images/mount-front.jpg)
+
+![The same mount from the side, showing the slope and the prop behind it](images/mount-side.jpg)
+
+**First mount:** the panel taped to a deck chair. All the [results below](#results-so-far) come from before the
+plywood mount. The panel was bent, its angle was unknown, it was easily knocked, and a metal grill stood right
+behind it when this was taken.
 
 ![White flat panel antenna taped to the leaning back of a wooden chair, with a metal grill behind](images/panel-on-chair.jpg)
 
@@ -63,7 +70,9 @@ The receiver, with the antenna cable on the left and USB on the right.
 
 ### Mount
 
-What the next mount should do, most important first:
+What a good mount does, most important first. The plywood mount covers 2 to 4 and uses little metal. It has
+no turntable, so mark the base's position on the table and weigh or clamp it down. A house wall and glass doors stand
+behind it, so expect to see little in that direction.
 
 1. **Turn finely left and right, and lock.** This sets how much of the station gets in. Calculated rejection is 24 dB
    with the panel's edge 5° from the tower and 18 dB at 10°.
