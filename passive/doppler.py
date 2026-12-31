@@ -237,7 +237,14 @@ def doppler_map(x: np.ndarray, fs: int, window_s: float, max_hz: float) -> Doppl
     # Median to mean for noise power is ln 2.
     background = np.median(power, axis=0) / math.log(2) + 1e-30
     side = np.abs(f[keep]) > MIN_DOPPLER_HZ
-    return DopplerMap((starts + nwin / 2) / fs, f[keep], power / background,
+    ratio = power / background
+    # The noise level also changes over minutes, so level it out in time. An echo covers only a few of
+    # the frequencies, which does not move the median.
+    level = np.median(ratio[:, side], axis=1) / math.log(2)
+    span = max(int(round(10.0 / (hop / fs))), 1)        # average over 10 s
+    pad = np.pad(level, (span // 2, span - 1 - span // 2), mode="edge")
+    ratio /= np.convolve(pad, np.ones(span) / span, mode="valid")[:, None]
+    return DopplerMap((starts + nwin / 2) / fs, f[keep], ratio,
                       10 * math.log10(float(np.median(background[side]))), drift)
 
 
