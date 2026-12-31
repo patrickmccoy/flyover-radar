@@ -12,7 +12,7 @@ uses ADS-B as the answer key.
 | Does it detect aircraft? | Yes. 10 of 14 passes within 1.5 km matched |
 | How far, when ADS-B says where to look? | About 1.3 km for a small single-engine aircraft, 13 km for an airliner (calculated, in the antenna's good directions) |
 | How far, as a radar on its own? | About 300 m and 2 km (calculated) |
-| Beam width | About 80° across the panel's width, front and back; much wider the other way (assumed, not measured) |
+| Beam width | About 75° left to right, and at least that up and down, both front and back (calculated from the panel's size, not measured) |
 | What limits it? | The TV station's direct signal, not receiver sensitivity |
 | What can it measure? | Doppler shift only: no distance, direction or height |
 
@@ -32,7 +32,7 @@ flowchart LR
 
 | Part | What we use | Notes |
 | --- | --- | --- |
-| Antenna | Indoor flat panel TV antenna, temporarily mounted outside | Hung with the cable at the bottom, face leaned back toward the sky |
+| Antenna | Indoor flat panel TV antenna, 11.5 × 9 inches (292 × 229 mm), temporarily mounted outside | Wide side level, cable at the bottom, face leaned back toward the sky |
 | Amplifier | None | The panel came with a USB-powered one. It was removed: it boosts station and echoes alike, and can overload the dongle |
 | Receiver | RTL-SDR Blog V3 (a V4 also works) | 8-bit samples at 1.024 MHz. Only 4 kHz around the pilot is kept |
 | Computer | Laptop | `doppler.py` records about 115 MB an hour |
@@ -65,8 +65,8 @@ The receiver, with the antenna cable on the left and USB on the right.
 
 What the next mount should do, most important first:
 
-1. **Turn finely left and right, and lock.** This sets how much of the station gets in. Calculated rejection is 23 dB
-   with the panel's edge 5° from the tower and 17 dB at 10°.
+1. **Turn finely left and right, and lock.** This sets how much of the station gets in. Calculated rejection is 24 dB
+   with the panel's edge 5° from the tower and 18 dB at 10°.
 2. **Keep the panel's width level,** to a degree or two. The panel should lean about the line that points at the tower.
    Leaning it then leaves the blind spot on the station.
 3. **Face 30° above the horizon,** which means leaning the panel back 30° from vertical, or 60° from a level
@@ -75,19 +75,19 @@ What the next mount should do, most important first:
 5. **Avoid metal** in the mount, and stay 2 m or more from grills, railings and gutters. They reflect the
    station into the front of the antenna and fill in the blind spot.
 
-Why 30°: the panel's response probably falls off slowly above and below its face. This table assumes it follows
-the cosine of the angle.
+Why 30°: this table is calculated for a flat sheet 9 inches tall, the narrower of the two beams expected
+[below](#beam-width). The real losses may be smaller.
 
 | Face above horizon | Loss at 5° up | at 40° | at 60° | Overhead |
 | --- | --- | --- | --- | --- |
-| 15° | 0.1 dB | 0.9 dB | 3.0 dB | 12 dB |
-| **30°** | **0.9 dB** | **0.1 dB** | **1.2 dB** | **6 dB** |
-| 45° | 2.3 dB | 0.0 dB | 0.3 dB | 3.0 dB |
-| 60° | 4.8 dB | 0.5 dB | 0.0 dB | 1.2 dB |
+| 15° | 0.2 dB | 1.3 dB | 4.4 dB | 14 dB |
+| **30°** | **1.3 dB** | **0.2 dB** | **1.9 dB** | **8 dB** |
+| 45° | 3.4 dB | 0.1 dB | 0.5 dB | 4.4 dB |
+| 60° | 6.7 dB | 0.8 dB | 0.0 dB | 1.9 dB |
 
 Distant aircraft sit low and are the faintest, so they should lose the least. Aircraft overhead are close, with
-signal to spare. Of our 14 close passes, 12 were below 60° at their closest. Anything from 25° to 40° should
-work about equally well, so a known and repeatable angle matters more than the exact one.
+signal to spare. Of our 14 close passes, 12 were below 60° at their closest. From 25° to 40° the
+loss stays under 3 dB for anything between 5° and 60° up, so a known and repeatable angle matters more than the exact one.
 
 ## Results so far
 
@@ -149,7 +149,7 @@ gain cannot help. Rejecting the station can.
 
 Working backwards from the 14 passes within 1.5 km gives RCS and antenna advantage *together*: a median of
 21 dB, ranging from 13 to 28. With the textbook 1 m² for a small aircraft, the advantage is about 20 dB.
-That is plausible: a dipole-like antenna turned within 10° of its null rejects the station by 17 dB or more.
+That is plausible: a dipole-like antenna turned within 10° of its null rejects the station by 18 dB or more.
 
 ### Range and target size
 
@@ -192,18 +192,18 @@ The antenna decides most of this. In a direction where the antenna advantage is 
 
 ## Beam width
 
-Not measured yet. This is what an antenna of this type and size should do.
+Not measured yet. This is what an antenna of this size should do.
 
-At about 560 MHz the wavelength is 0.54 m, wider than most indoor panels (check yours). An antenna smaller
-than a wavelength cannot form a narrow beam, so the panel should act much like a half-wave dipole lying along
-its width:
+At about 560 MHz the wavelength is 0.54 m, so the panel is 0.55 wavelengths wide and 0.43 tall. An antenna that
+small cannot form a narrow beam. We do not know the shape of the metal inside, so the table covers two
+possibilities: a dipole lying along the width, and a sheet driven evenly all over.
 
 | Direction | Expected |
 | --- | --- |
-| Across its width (left to right) | About 78° between half-power points, perhaps 60° for a very wide panel |
-| Across its height (up and down) | Very wide, with no clear edge |
+| Across its width (left to right) | 76° between half-power points as a dipole, 68° as a sheet |
+| Across its height (up and down) | 75° as a sheet, no clear edge as a dipole |
 | Front to back | About equal, because there is no reflector |
-| Toward either edge | Weak: 17 dB down at 10° from the edge, 11 dB at 20° |
+| Toward either edge | Weak: 18 dB down at 10° from the edge, 12 dB at 20° (dipole) |
 
 ![Assumed antenna pattern: broad lobes to the front and back, nulls at both edges](images/beam-pattern.png)
 
