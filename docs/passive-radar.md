@@ -80,7 +80,7 @@ the cosine of the angle.
 
 | Face above horizon | Loss at 5° up | at 40° | at 60° | Overhead |
 | --- | --- | --- | --- | --- |
-| 15° | 0.1 dB | 0.9 dB | 3.0 dB | 11 dB |
+| 15° | 0.1 dB | 0.9 dB | 3.0 dB | 12 dB |
 | **30°** | **0.9 dB** | **0.1 dB** | **1.2 dB** | **6 dB** |
 | 45° | 2.3 dB | 0.0 dB | 0.3 dB | 3.0 dB |
 | 60° | 4.8 dB | 0.5 dB | 0.0 dB | 1.2 dB |
