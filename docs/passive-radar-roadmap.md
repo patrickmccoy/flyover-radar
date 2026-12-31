@@ -77,6 +77,10 @@ a position and velocity can be fitted to several curves over time. Researchers h
 [tracked aircraft this way](https://open.uct.ac.za/items/232421d9-8e8d-4de8-9311-4adbc8112df8) with FM radio stations.
 Plan for three or more stations, in different directions. *Done when* the position is within about 1 km of ADS-B.
 
+**Side step: direction from two panels.** Two panels side by side, each with its own receiver, can compare an echo's phase
+to measure its direction. In simulation this needs no shared clock, so it costs one more panel and dongle. See the
+[two-panel test](two-panel-direction.md). *Done when* the median error against ADS-B is under 10°.
+
 **6. Distance.** With a coherent reference channel, compare the echo with the whole TV signal instead of only the pilot. A
 2.4 MHz slice separates echoes whose total paths differ by 125 m. The picture becomes distance against speed, the classic
 radar display. Several stations, or a direction-finding array, then give position.
