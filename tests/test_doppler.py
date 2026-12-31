@@ -118,6 +118,20 @@ class ProcessingTests(unittest.TestCase):
         self.assertGreater(np.ptp(m.drift), 550)
         self.assertGreater(dop.score_track(m, tracks[0])[1], 2 * dop.MATCH_SCORE)
 
+    def test_changing_noise_level(self):
+        """Noise that rises partway through must not hide echoes or look like one."""
+        x, tracks = make_recording(-50)
+        rng = np.random.default_rng(2)
+        late = x.size * 5 // 8      # starts with the aircraft that sends no echo
+        extra = 2 * 0.05 * np.sqrt(10 ** (FLOOR_DB_HZ / 10) * dop.FS_OUT / 2)
+        x[late:] += (extra * (rng.standard_normal((x.size - late, 2)) @ [1, 1j])).astype(np.complex64)
+        m = dop.doppler_map(x, dop.FS_OUT, 0.5, 300)
+        half = m.times < 150
+        self.assertAlmostEqual(float(np.median(m.ratio[half]) / np.median(m.ratio[~half])), 1.0, delta=0.1)
+        real, ghost = (dop.score_track(m, t, tracks) for t in tracks)
+        self.assertGreater(real[1], 2 * dop.MATCH_SCORE)
+        self.assertLess(ghost[1], dop.MATCH_SCORE)
+
     def test_lost_pilot_is_reported(self):
         x, _ = make_recording(-50)
         rng = np.random.default_rng(1)
