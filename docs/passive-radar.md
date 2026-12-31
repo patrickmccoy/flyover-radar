@@ -32,9 +32,9 @@ flowchart LR
 
 | Part | What we use | Notes |
 | --- | --- | --- |
-| Antenna | Indoor flat panel TV antenna, temporarily mounted outside | Hung wider than tall, face leaned back toward the sky |
+| Antenna | Indoor flat panel TV antenna, temporarily mounted outside | Hung with the cable at the bottom, face leaned back toward the sky |
 | Amplifier | None | The panel came with a USB-powered one. It was removed: it boosts station and echoes alike, and can overload the dongle |
-| Receiver | RTL-SDR Blog V3 or V4 | 8-bit samples at 1.024 MHz. Only 4 kHz around the pilot is kept |
+| Receiver | RTL-SDR Blog V3 (a V4 also works) | 8-bit samples at 1.024 MHz. Only 4 kHz around the pilot is kept |
 | Computer | Laptop | `doppler.py` records about 115 MB an hour |
 | Answer key | Existing ADS-B receiver | `adsb/departure_logger.py` logs positions |
 
@@ -52,9 +52,42 @@ antenna is.
 
 ### Photos
 
-<!-- PHOTOS: add files to docs/images/ and replace this list with them. Remove location metadata first. -->
-_To be added:_ the panel and its mount from the front, the same from the side showing the tilt, and the
-adapter and dongle.
+The first setup: the panel taped to a deck chair. It worked, but the panel is bent, its angle is unknown, it is
+easily knocked, and a metal grill stands right behind it.
+
+![White flat panel antenna taped to the leaning back of a wooden chair, with a metal grill behind](images/panel-on-chair.jpg)
+
+The receiver, with the antenna cable on the left and USB on the right.
+
+![RTL-SDR Blog V3 dongle between a coax adapter and a USB adapter](images/dongle.jpg)
+
+### Mount
+
+What the next mount should do, most important first:
+
+1. **Turn finely left and right, and lock.** This sets how much of the station gets in. Calculated rejection is 23 dB
+   with the panel's edge 5° from the tower and 17 dB at 10°.
+2. **Keep the panel's width level,** to a degree or two. The panel should lean about the line that points at the tower.
+   Leaning it then leaves the blind spot on the station.
+3. **Face 30° above the horizon,** which means leaning the panel back 30° from vertical, or 60° from a level
+   surface. Make it adjustable from 15° to 45° if that is easy.
+4. **Hold the panel flat,** on foam board, plywood or corrugated plastic.
+5. **Avoid metal** in the mount, and stay 2 m or more from grills, railings and gutters. They reflect the
+   station into the front of the antenna and fill in the blind spot.
+
+Why 30°: the panel's response probably falls off slowly above and below its face. This table assumes it follows
+the cosine of the angle.
+
+| Face above horizon | Loss at 5° up | at 40° | at 60° | Overhead |
+| --- | --- | --- | --- | --- |
+| 15° | 0.1 dB | 0.9 dB | 3.0 dB | 11 dB |
+| **30°** | **0.9 dB** | **0.1 dB** | **1.2 dB** | **6 dB** |
+| 45° | 2.3 dB | 0.0 dB | 0.3 dB | 3.0 dB |
+| 60° | 4.8 dB | 0.5 dB | 0.0 dB | 1.2 dB |
+
+Distant aircraft sit low and are the faintest, so they should lose the least. Aircraft overhead are close, with
+signal to spare. Of our 14 close passes, 12 were below 60° at their closest. Anything from 25° to 40° should
+work about equally well, so a known and repeatable angle matters more than the exact one.
 
 ## Results so far
 
@@ -177,7 +210,7 @@ its width:
 - The width of the beam does not locate an aircraft. A detection could be anywhere in front or behind.
 - Pointing one edge at the station also makes the *opposite* edge blind.
 - This partly fits our results. Misses gather toward the edges, but the pattern does not explain why nothing
-  was found behind the panel. The building or mount may block it.
+  was found behind the panel. The building, or the metal grill if it stood there during those runs, may block it.
 
 ### Measuring it
 
