@@ -5,6 +5,7 @@ import io
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "passive"))
 
@@ -27,7 +28,8 @@ class RadarEquation(unittest.TestCase):
 
     def test_dipole(self):
         self.assertAlmostEqual(re_.dipole_db(90), 0)
-        self.assertAlmostEqual(re_.beamwidth_deg(), 78, delta=0.5)      # textbook value
+        with mock.patch.object(re_, "PANEL_M", (re_.C / re_.PILOT_HZ / 2, 0.2)):
+            self.assertAlmostEqual(re_.beamwidth_deg(), 78, delta=0.5)      # textbook half-wave dipole
         self.assertLess(re_.dipole_db(0), -100)
 
     def test_tables_print(self):
