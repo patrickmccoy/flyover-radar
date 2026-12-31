@@ -47,6 +47,13 @@ Setup:
    database that fills them in. `passive/doppler.py` uses it too, also for older logs.
 4. `python adsb/departure_logger.py --config adsb/config.toml`
 
+## Passive radar documentation (`docs/`)
+
+The passive radar listens to a TV station and transmits nothing.
+[docs/passive-radar.md](docs/passive-radar.md) covers the setup, results so far, range and target size from
+the radar equation, and beam width. [docs/passive-radar-roadmap.md](docs/passive-radar-roadmap.md) covers
+improvements and the steps to a live radar display. `python passive/radar_equation.py` recalculates the numbers.
+
 ## TV pilot scan (`passive/`)
 
 A possible receive-only experiment: listen to a TV station's steady pilot tone and look for the
