@@ -76,7 +76,11 @@ ADS-B settles that in this test. Without ADS-B, a strong echo's in-phase half ca
 The panel is 29 cm wide, so near 500 MHz two fit side by side with about a 1 cm gap. At higher frequencies they do not
 fit, and the closest spacing leaves the far sides ambiguous. Spacing is not critical, but it must be measured and must not change.
 
-- Use two panels of the same model, on one rigid flat board, both wide side level, both cables at the bottom.
+- Use two identical panels, the same model bought together, on one rigid flat board, both wide side level, both cables at the bottom.
+  If the current panel is no longer sold, buy two new ones rather than mix models. Different panels shift the phase by an amount that
+  changes with direction, and calibration only removes a constant.
+- Choose panels without an amplifier, or with one that can be removed, and no wider than the spacing above.
+- New panels may not match the current one. Record with one of them alone first, and compare it with earlier runs.
 - Panels this close affect each other. Calibration absorbs the constant part of that.
 - Keep everything else as in the [mount guidance](passive-radar.md#mount), including the edge toward the tower.
 
@@ -129,7 +133,11 @@ On one antenna the phase difference should be close to 0°, not just constant.
 
 #### Splitter test result
 
-**Passed** in January 2027, with two R820T receivers on one panel for 30 minutes, at the same gain.
+**Passed** in January 2027, with the RTL-SDR Blog V3 and the NESDR SMArt on one panel for 30 minutes, at the same gain.
+
+![Coax from the antenna into a two-way splitter, with one short adapter from each output to an RTL-SDR Blog V3 and a NESDR SMArt](images/splitter-test.jpg)
+
+The splitter's label gives a loss of 3.5 dB to each output, so leave it out of normal recordings.
 
 | | Result |
 | --- | --- |
