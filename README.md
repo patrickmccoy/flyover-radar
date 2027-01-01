@@ -107,16 +107,23 @@ Records one pilot and looks for aircraft echoes beside it, using the ADS-B log a
 ADS-B logs are split by UTC date, so an evening recording may need two `--positions` files. Both
 computers need correct clocks, because a few seconds of error moves the predicted curve off the echo.
 
-The picture shows the received Doppler above the curves that ADS-B predicts. The table gives each
-pass a score: the average power along its predicted curve near the closest point, compared with the same curve placed
-elsewhere in the recording. A score of 5 or more is marked `MATCH`. In simulation (a one-minute pass and a
-station with 58 dB headroom), echoes 50 dB below the pilot score 10 to 20, 55 dB about 5, and 60 dB
-is missed. One match can be luck, so look for several. Passes with no echo should score near 0.
-Where two aircraft should have nearly the same Doppler, that part counts for neither.
+The picture shows the received Doppler above the curves that ADS-B predicts. On most stations it also shows a
+second version without the station's own data, which brings out much fainter echoes. A station's data
+changes the strength of its pilot but hardly its phase, so an echo can be picked out by its effect on the
+phase. That version cannot tell approaching from receding, so each echo also appears mirrored.
+
+The table gives each pass a score: the average power along its predicted curve near the closest point, compared
+with the same curve placed elsewhere in the recording, away from other logged aircraft. Each pass gets the better score
+of the two versions, and 5 or more is marked `MATCH`. Passes with no echo should score near 0, but one match
+can be luck, so look for several. Where two aircraft should have nearly the same Doppler, that part counts for neither.
+
+In simulation (a one-minute pass and a station with 58 dB headroom), echoes 50 dB below the pilot score 13 to 18,
+55 dB about 5, and 60 dB is missed. If the station's data is 20 dB weaker across the phase, echoes 65 dB
+below score about 25 and 70 dB about 8.
 
 ## Tests
 
-`python -m unittest discover -s tests` (35 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
+`python -m unittest discover -s tests` (36 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
 clutter cancellation, range limits, beam geometry, Doppler prediction, pass summaries. Pilot scan: channel
 plan, verdicts on simulated signals, gain control, dongle choice, and a full run against a stand-in for `rtl_sdr`.
-Pilot Doppler: filtering, pilot removal, matching a simulated echo to its aircraft, recording and plotting).
+Pilot Doppler: filtering, pilot removal, matching a simulated echo to its aircraft, leaving out the station's data, recording and plotting).
