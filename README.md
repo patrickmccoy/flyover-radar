@@ -121,9 +121,17 @@ In simulation (a one-minute pass and a station with 58 dB headroom), echoes 50 d
 55 dB about 5, and 60 dB is missed. If the station's data is 20 dB weaker across the phase, echoes 65 dB
 below score about 25 and 70 dB about 8.
 
+## Two dongles on one antenna (`passive/compare.py`)
+
+Checks that two dongles without a shared clock agree on the phase of an echo, which finding its direction
+depends on. Put both on one antenna with a TV splitter, record the same channel with each at the same time
+(`--device 0` and `--device 1`, in different `--dir` folders), then run
+`python passive/compare.py FIRST.c64 SECOND.c64`. See the [two-panel test](docs/two-panel-direction.md).
+
 ## Tests
 
-`python -m unittest discover -s tests` (36 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
+`python -m unittest discover -s tests` (40 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
 clutter cancellation, range limits, beam geometry, Doppler prediction, pass summaries. Pilot scan: channel
 plan, verdicts on simulated signals, gain control, dongle choice, and a full run against a stand-in for `rtl_sdr`.
-Pilot Doppler: filtering, pilot removal, matching a simulated echo to its aircraft, leaving out the station's data, recording and plotting).
+Pilot Doppler: filtering, pilot removal, matching a simulated echo to its aircraft, leaving out the station's data, recording and plotting.
+Two dongles: lining recordings up, lost samples, echo phase).
