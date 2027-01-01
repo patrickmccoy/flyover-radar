@@ -17,6 +17,7 @@ import statistics
 
 C = 299_792_458.0
 PILOT_HZ = 560e6            # a mid-UHF channel
+PANEL_M = (0.292, 0.229)    # width and height of our panel: 11.5 x 9 inches
 TOWER_M = 30_000.0          # round number, not the real distance
 
 # The station's own data is the noise that hides echoes. Its data carries 11.3 dB more power than the
@@ -90,18 +91,28 @@ def rcs_plus_advantage_db(range_m: float, score: float) -> float:
 
 
 def dipole_db(angle_deg: float) -> float:
-    """Half-wave dipole gain relative to its peak, by angle from its long axis."""
+    """Gain of a thin dipole as long as the panel is wide, relative to its peak, by angle from its long axis."""
     a = math.radians(angle_deg)
     if abs(math.sin(a)) < 1e-9:
         return -math.inf
-    return 20 * math.log10(max(abs(math.cos(math.pi / 2 * math.cos(a)) / math.sin(a)), 1e-9))
+    half = math.pi * PANEL_M[0] * PILOT_HZ / C
+    ratio = (math.cos(half * math.cos(a)) - math.cos(half)) / (math.sin(a) * (1 - math.cos(half)))
+    return 20 * math.log10(max(abs(ratio), 1e-9))
 
 
-def beamwidth_deg(cut_db: float = -3.0) -> float:
-    a = 90.0
-    while dipole_db(a) > cut_db:
-        a -= 0.01
-    return 2 * (90 - a)
+def sheet_db(size_m: float, off_face_deg: float) -> float:
+    """Gain of an evenly driven sheet of this size, relative to its peak, by angle from its face."""
+    a = math.radians(off_face_deg)
+    x = math.pi * size_m * PILOT_HZ / C * math.sin(a)
+    return 20 * math.log10(max(abs((math.sin(x) / x if x else 1.0) * math.cos(a)), 1e-9))
+
+
+def beamwidth_deg(pattern=lambda off_face: dipole_db(90 - off_face)) -> float:
+    """Angle between the half-power points of a pattern given by angle from the panel's face."""
+    a = 0.0
+    while pattern(a) > -3.0103:
+        a += 0.01
+    return 2 * a
 
 
 def km(m: float) -> str:
@@ -129,7 +140,10 @@ def tables() -> None:
     print("\nSmallest target, m^2:   with ADS-B   without")
     for r in ranges:
         print(f"{km(r):<24}{min_rcs_m2(r):>10.2g}{min_rcs_m2(r, needed_blind_dbc):>10.2g}")
-    print(f"\nDipole beam: {beamwidth_deg():.0f} deg between -3 dB points. Rejection "
+    width, height = (beamwidth_deg(lambda a, size=size: sheet_db(size, a)) for size in PANEL_M)
+    print(f"\nBeam across the width: {beamwidth_deg():.0f} deg as a dipole, {width:.0f} deg as a sheet. "
+          f"Up and down: {height:.0f} deg as a sheet, no edge as a dipole.")
+    print("Rejection "
           + ", ".join(f"{-dipole_db(a):.0f} dB at {a} deg" for a in (5, 10, 20, 30)) + " from the axis.")
 
 

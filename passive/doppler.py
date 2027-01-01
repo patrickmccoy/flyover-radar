@@ -47,6 +47,8 @@ USABLE = 0.4                                # the filter passes up to this fract
 PILOT_LOST_DB = 20.0                        # the pilot normally stands 50 dB or more above the median
 MIN_DOPPLER_HZ = 15.0                       # closer to the pilot than this, its own noise dominates
 OVERLAP_HZ = 20.0                           # two aircraft predicted this close cannot be told apart
+CELL_CAP = 8.0                              # no single cell counts for more than this times the background
+QUIET_GAIN_DB = 3.0                         # worth leaving out the station's data if it lowers the noise this much
 MATCH_SCORE = 5.0                           # an aircraft scoring at least this counts as a match
 
 
@@ -219,26 +221,54 @@ class DopplerMap:
     freqs: np.ndarray       # Hz from the pilot; positive = path getting shorter
     ratio: np.ndarray       # [times, freqs] power over the usual background at that frequency
     floor_db: float         # background in one bin, relative to the pilot
-    drift: np.ndarray       # the pilot's frequency in each second, Hz
+    mirrored: bool = False  # an echo at +f also shows at -f
 
 
-def doppler_map(x: np.ndarray, fs: int, window_s: float, max_hz: float) -> DopplerMap:
+def doppler_maps(x: np.ndarray, fs: int, window_s: float, max_hz: float) -> tuple[list[DopplerMap], np.ndarray]:
+    """Spectrum against time beside the pilot. Returns the maps and the pilot's frequency in each second.
+
+    The first map is the plain spectrum. The second, if there is one, leaves out the station's own data.
+    A station's data changes the strength of its pilot but hardly its phase, so nearly all of it is in
+    phase with the pilot, while an echo is equally strong in phase and a quarter cycle off. Weighting
+    each part by its own noise removes most of the data. The price is that approaching and receding
+    look the same, because telling them apart takes both parts."""
     drift = track_pilot(x, fs)
     y = remove_pilot(x, fs, drift)
     nwin = int(round(window_s * fs))
     hop = nwin // 2
     win = np.hanning(nwin)
     starts = np.arange(0, y.size - nwin + 1, hop)
-    f = np.fft.fftshift(np.fft.fftfreq(nwin, 1 / fs))
-    keep = np.abs(f) <= max_hz
-    power = np.empty((starts.size, int(keep.sum())), np.float32)
+    f = np.fft.rfftfreq(nwin, 1 / fs)
+    f = f[f <= max_hz]
+    inph, quad = (np.empty((starts.size, f.size), np.complex64) for _ in range(2))
     for i, s in enumerate(starts):
-        power[i] = np.abs(np.fft.fftshift(np.fft.fft(y[s:s + nwin] * win))[keep] / win.sum()) ** 2
-    # Median to mean for noise power is ln 2.
-    background = np.median(power, axis=0) / math.log(2) + 1e-30
-    side = np.abs(f[keep]) > MIN_DOPPLER_HZ
-    return DopplerMap((starts + nwin / 2) / fs, f[keep], power / background,
-                      10 * math.log10(float(np.median(background[side]))), drift)
+        part = y[s:s + nwin]
+        inph[i] = np.fft.rfft(part.real * win)[:f.size] / win.sum()
+        quad[i] = np.fft.rfft(part.imag * win)[:f.size] / win.sum()
+    times = (starts + nwin / 2) / fs
+    freqs = np.concatenate([-f[:0:-1], f])
+    side = np.abs(freqs) > MIN_DOPPLER_HZ
+    span = max(int(round(10.0 / (hop / fs))), 1)        # average over 10 s
+
+    def weigh(wi: np.ndarray, wq: np.ndarray) -> tuple[np.ndarray, float]:
+        neg, pos = (np.abs((wi * inph + sign * 1j * wq * quad) * 2 / (wi + wq)) ** 2 for sign in (-1, 1))
+        power = np.concatenate([neg[:, :0:-1], pos], axis=1)
+        # Median to mean for noise power is ln 2.
+        background = np.median(power, axis=0) / math.log(2) + 1e-30
+        ratio = power / background
+        # The noise level also changes over minutes, so level it out in time. An echo covers only a few
+        # of the frequencies, which does not move the median.
+        level = np.median(ratio[:, side], axis=1) / math.log(2)
+        pad = np.pad(level, (span // 2, span - 1 - span // 2), mode="edge")
+        ratio /= np.convolve(pad, np.ones(span) / span, mode="valid")[:, None]
+        return ratio, 10 * math.log10(float(np.median(background[side])))
+
+    same = np.ones(f.size)
+    maps = [DopplerMap(times, freqs, *weigh(same, same))]
+    quiet = weigh(*(1 / (np.median(np.abs(z) ** 2, axis=0) + 1e-30) for z in (inph, quad)))
+    if maps[0].floor_db - quiet[1] >= QUIET_GAIN_DB:
+        maps.append(DopplerMap(times, freqs, *quiet, mirrored=True))
+    return maps, drift
 
 
 # --------------------------------------------------------------------------- ADS-B
@@ -288,51 +318,76 @@ def read_tracks(paths: list[str], house: dl.Site, tower: dl.Site, start_utc: flo
     return sorted(tracks, key=lambda tr: tr.times[0])
 
 
-def score_track(m: DopplerMap, tr: Track, others: list[Track] = ()) -> tuple[float, float] | None:
-    """Average power along the predicted curve, and how unusual that is.
+class Scorer:
+    """Measures whether a map holds an echo where a track says it should be. tracks is every logged
+    aircraft, including those too far away to be of interest."""
 
-    Uses only the part within twice the closest range, because an echo fades quickly beyond it,
-    and only where none of the other aircraft should have nearly the same Doppler shift.
+    def __init__(self, m: DopplerMap, tracks: list[Track]) -> None:
+        self.m, self.tracks = m, tracks
+        # Strongest cell within +-2 bins, to allow for timing and position errors.
+        # Capped, so that a few strong cells from something else cannot make a match by themselves.
+        padded = np.pad(np.minimum(m.ratio, CELL_CAP), ((0, 0), (2, 2)))
+        self.near = np.max([padded[:, i:i + m.freqs.size] for i in range(5)], axis=0)
+        self.taken = np.zeros(m.ratio.shape, bool)      # where some logged aircraft's echo may be
+        for tr in tracks:
+            rows = np.nonzero((m.times >= tr.times[0]) & (m.times <= tr.times[-1]))[0]
+            for f in self._images(np.interp(m.times[rows], tr.times, tr.doppler)):
+                self.taken[rows] |= np.abs(m.freqs[None] - f[:, None]) <= OVERLAP_HZ
 
-    The same curve is moved to other times and frequencies in the recording to learn what chance
-    gives. Returns (dB above background, score in standard deviations), or None if too short."""
-    n = m.times.size
-    sel = np.nonzero((m.times >= tr.times[0]) & (m.times <= tr.times[-1]))[0]
-    sel = sel[np.interp(m.times[sel], tr.times, tr.range_m) <= 2 * tr.range_m.min()]
-    want = np.interp(m.times[sel], tr.times, tr.doppler)
-    alone = np.ones(sel.size, bool)
-    for o in others:
-        if o.hex != tr.hex:
-            other = np.interp(m.times[sel], o.times, o.doppler, left=np.inf, right=np.inf)
-            alone &= np.abs(other - want) > OVERLAP_HZ
-    sel, want = sel[alone], want[alone]
-    df = m.freqs[1] - m.freqs[0]
-    # Strongest cell within +-2 bins, to allow for timing and position errors.
-    # Capped, so that one burst of interference cannot make a match by itself.
-    padded = np.pad(np.minimum(m.ratio, 30.0), ((0, 0), (2, 2)))
-    near = np.max([padded[:, i:i + m.freqs.size] for i in range(5)], axis=0)
+    def _images(self, f: np.ndarray) -> list[np.ndarray]:
+        return [f, -f] if self.m.mirrored else [f]
 
-    def mean_along(dt: int, shift_hz: float) -> float:
-        f = want + shift_hz
-        ok = (np.abs(f) >= MIN_DOPPLER_HZ) & (np.abs(f) <= m.freqs[-1])
-        if ok.sum() < 10:
-            return math.nan
-        col = np.rint((f[ok] - m.freqs[0]) / df).astype(int)
-        return float(near[(sel[ok] + dt) % n, np.clip(col, 0, m.freqs.size - 1)].mean())
+    def score(self, tr: Track) -> tuple[float, float] | None:
+        """Average power along the predicted curve, and how unusual that is.
 
-    value = mean_along(0, 0.0)
-    if math.isnan(value):
-        return None
-    step = max(int(sel[-1] - sel[0]) // 2, 1)
-    controls = [mean_along(dt, s) for dt in range(0, n, max(step, n // 60))
-                for s in (-90, -60, -30, 0, 30, 60, 90)
-                if s or step <= dt <= n - step]
-    controls = np.array([c for c in controls if not math.isnan(c)])
-    if controls.size < 20:
-        return None
-    mid = float(np.median(controls))
-    sd = 1.4826 * float(np.median(np.abs(controls - mid))) + 1e-12
-    return 10 * math.log10(value / mid), (value - mid) / sd
+        Uses only the part within twice the closest range, because an echo fades quickly beyond it,
+        and only where none of the other aircraft should have nearly the same Doppler shift.
+
+        The same curve is moved to other times and frequencies in the recording, away from the logged
+        aircraft, to learn what chance gives. Returns (dB above that, score in standard deviations),
+        or None if too little is left."""
+        m, n = self.m, self.m.times.size
+        sel = np.nonzero((m.times >= tr.times[0]) & (m.times <= tr.times[-1]))[0]
+        sel = sel[np.interp(m.times[sel], tr.times, tr.range_m) <= 2 * tr.range_m.min()]
+        want = np.interp(m.times[sel], tr.times, tr.doppler)
+        alone = np.ones(sel.size, bool)
+        for o in self.tracks:
+            if o.hex != tr.hex:
+                for f in self._images(np.interp(m.times[sel], o.times, o.doppler, left=np.inf, right=np.inf)):
+                    alone &= np.abs(f - want) > OVERLAP_HZ
+        sel, want = sel[alone], want[alone]
+        df = m.freqs[1] - m.freqs[0]
+
+        def cells(dt: int, shift_hz: float) -> tuple[np.ndarray, np.ndarray]:
+            f = want + shift_hz
+            ok = (np.abs(f) >= MIN_DOPPLER_HZ) & (np.abs(f) <= m.freqs[-1])
+            return (sel[ok] + dt) % n, np.rint((f[ok] - m.freqs[0]) / df).astype(int)
+
+        curve = self.near[cells(0, 0.0)]
+        if curve.size < 10:
+            return None
+        step = max(int(sel[-1] - sel[0]) // 2, 1)
+        means, sizes = [], []
+        for dt in range(0, n, max(step, n // 60)):
+            for shift in (-90, -60, -30, 0, 30, 60, 90):
+                if shift or step <= dt <= n - step:
+                    at = cells(dt, shift)
+                    free = self.near[at][~self.taken[at]]
+                    if free.size >= max(10, curve.size / 2):
+                        means.append(free.mean())
+                        sizes.append(free.size)
+        if len(means) < 20:
+            return None
+        mid = float(np.median(means))
+        # A shorter average scatters more, so scale each one to the length of the real curve.
+        off = np.abs(np.array(means) - mid) * np.sqrt(np.minimum(np.array(sizes) / curve.size, 1))
+        value = float(curve.mean())
+        return 10 * math.log10(value / mid), (value - mid) / (1.4826 * float(np.median(off)) + 1e-12)
+
+
+def best_score(scorers: list[Scorer], tr: Track) -> tuple[float, float] | None:
+    """The plain map suits strong echoes and crowded skies, the quiet one faint echoes. Take the better."""
+    return max((s for s in (sc.score(tr) for sc in scorers) if s), key=lambda s: s[1], default=None)
 
 
 # ---------------------------------------------------------------------------- plot
@@ -341,7 +396,7 @@ INK, MUTED = "#191919", "#666666"
 RAMP = ("#ffffff", "#9ec5f4", "#257de0", "#0d366b")      # one hue, light to dark
 
 
-def draw(m: DopplerMap, tracks: list[Track], channel: int, start_utc: float,
+def draw(maps: list[DopplerMap], tracks: list[Track], channel: int, start_utc: float,
          t0: float, t1: float, path: str) -> None:
     import matplotlib
     matplotlib.use("Agg")
@@ -349,23 +404,25 @@ def draw(m: DopplerMap, tracks: list[Track], channel: int, start_utc: float,
     from matplotlib.colors import LinearSegmentedColormap
     from matplotlib.ticker import FuncFormatter
 
-    rows = 2 if tracks else 1
+    rows = len(maps) + bool(tracks)
     fig, axes = plt.subplots(rows, 1, figsize=(13, 4.2 * rows), sharex=True, sharey=True, squeeze=False,
                              layout="constrained", facecolor="white")
     axes = axes[:, 0]
-    sel = (m.times >= t0) & (m.times <= t1)
-    db = 10 * np.log10(np.maximum(m.ratio[sel], 1e-3))
-    df = m.freqs[1] - m.freqs[0]
-    im = axes[0].imshow(db.T, origin="lower", aspect="auto", vmin=3, vmax=18,
-                        cmap=LinearSegmentedColormap.from_list("echo", RAMP),
-                        extent=(m.times[sel][0], m.times[sel][-1], m.freqs[0] - df / 2, m.freqs[-1] + df / 2))
-    axes[0].set_title(f"Received beside the channel {channel} pilot", loc="left", color=INK, fontsize=11)
-    bar = fig.colorbar(im, ax=axes[0], pad=0.01, aspect=30)
+    for ax, m in zip(axes, maps):
+        sel = (m.times >= t0) & (m.times <= t1)
+        db = 10 * np.log10(np.maximum(m.ratio[sel], 1e-3))
+        df = m.freqs[1] - m.freqs[0]
+        im = ax.imshow(db.T, origin="lower", aspect="auto", vmin=3, vmax=18,
+                       cmap=LinearSegmentedColormap.from_list("echo", RAMP),
+                       extent=(m.times[sel][0], m.times[sel][-1], m.freqs[0] - df / 2, m.freqs[-1] + df / 2))
+        ax.set_title("The same without the station's own data (each echo also shows mirrored)" if m.mirrored
+                     else f"Received beside the channel {channel} pilot", loc="left", color=INK, fontsize=11)
+    bar = fig.colorbar(im, ax=axes[:len(maps)], pad=0.01, aspect=30 * len(maps))
     bar.set_label("dB above background", color=MUTED)
     bar.outline.set_visible(False)
     bar.ax.tick_params(colors=MUTED)
     if tracks:
-        ax = axes[1]
+        ax = axes[-1]
         ax.set_title("Where ADS-B says echoes should be", loc="left", color=INK, fontsize=11)
         for tr in tracks:
             if tr.times[-1] < t0 or tr.times[0] > t1:
@@ -414,11 +471,13 @@ def plot(a: argparse.Namespace) -> int:
     duration = x.size / meta["fs"]
     if duration < 10:
         raise ps.ScanError("The recording is too short to plot.")
-    m = doppler_map(x, meta["fs"], a.window, a.max_hz)
+    maps, drift = doppler_maps(x, meta["fs"], a.window, a.max_hz)
     print(f"{duration / 60:.1f} minutes. Background in one {a.window:g} s window: "
-          f"{m.floor_db:.0f} dB relative to the pilot.")
-    print(f"The dongle's frequency drifted over a {np.ptp(m.drift):.0f} Hz range, which has been corrected.")
-    room = USABLE * meta["fs"] - float(np.abs(m.drift).max())
+          f"{maps[0].floor_db:.0f} dB relative to the pilot.")
+    if len(maps) > 1:
+        print(f"Leaving out the station's own data lowers that to {maps[1].floor_db:.0f} dB.")
+    print(f"The dongle's frequency drifted over a {np.ptp(drift):.0f} Hz range, which has been corrected.")
+    room = USABLE * meta["fs"] - float(np.abs(drift).max())
     if room < a.max_hz:
         print(f"That leaves Doppler shifts beyond {max(room, 0):.0f} Hz partly outside the recording. Let the "
               "dongle run for 20 minutes before the next one.")
@@ -432,9 +491,10 @@ def plot(a: argparse.Namespace) -> int:
         if tracks:
             print(f"{'closest at':<11}{'aircraft':<16}{'range':>8}{'bearing':>9}{'height':>9}{'echo':>9}{'score':>7}")
         matches = 0
+        scorers = [Scorer(m, logged) for m in maps] if tracks else []
         for tr in tracks:
             i = int(tr.range_m.argmin())
-            s = score_track(m, tr, logged)
+            s = best_score(scorers, tr)
             when = datetime.fromtimestamp(start + tr.times[i]).strftime("%H:%M:%S")
             text = f"{s[0]:>+6.1f} dB{s[1]:>7.1f}" if s else f"{'-':>9}{'-':>7}"
             hit = bool(s and s[1] >= MATCH_SCORE)
@@ -452,7 +512,7 @@ def plot(a: argparse.Namespace) -> int:
     pages = max(1, math.ceil((duration - 5) / page))
     for i in range(pages):
         path = f"{base}-{i + 1:02d}.png"
-        draw(m, tracks, meta["channel"], start, i * page, min((i + 1) * page, duration), path)
+        draw(maps, tracks, meta["channel"], start, i * page, min((i + 1) * page, duration), path)
         print(f"Saved {path}")
     return 0
 
