@@ -28,6 +28,11 @@ fc_hz = 2.45e9               # radar centre frequency
 # lon = 0.0
 # alt_hae_m = 0.0
 
+# Only for passive/direction.py: two TV panels side by side.
+# [panels]
+# face_az_deg = 0.0          # direction the panels face, degrees true (compass reading + declination)
+# spacing_cm = 30.0          # between the panels' centres
+
 [feed]
 # Option 1: readsb JSON position stream from the stage 2 ultrafeeder container.
 mode = "json-stream"
