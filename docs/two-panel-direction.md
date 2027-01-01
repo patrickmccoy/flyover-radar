@@ -110,14 +110,24 @@ Stop at the first step that fails.
    direction. *Passes if* the difference stays within 10° for strong echoes. This tests the no-clock idea with no second panel.
 3. **Two panels.** Record at least an hour in busy traffic without touching anything.
 
-Record with the existing script, in two terminals started within a second or so of each other. `pilot_scan.py --list` shows the device numbers.
+Record with the existing script, in two terminals started within a few seconds of each other. `pilot_scan.py --list` shows
+the device numbers.
 
 ```
-python passive/doppler.py record --channel N --minutes 60 --device 0 --dir recordings/left
-python passive/doppler.py record --channel N --minutes 60 --device 1 --dir recordings/right
+python passive/doppler.py record --channel N --minutes 30 --device 0 --dir recordings/splitter-a
+python passive/doppler.py record --channel N --minutes 30 --device 1 --dir recordings/splitter-b
 ```
 
-The script that compares the two recordings is still to be written.
+For step 2, `compare.py` lines the two recordings up, compares the phase of every strong echo, and prints PASS or FAIL:
+
+```
+python passive/compare.py recordings/splitter-a/NAME.c64 recordings/splitter-b/NAME.c64
+```
+
+On one antenna the phase difference should be close to 0°, not just constant. On two pretend dongles made from a real 15-minute
+recording, the spread was 1.5° over 172 echoes, and 72° when the timing was made wrong by 5 ms.
+
+For step 3, turning the phases into directions and scoring them against ADS-B is still to be written.
 
 ### Calibration
 
