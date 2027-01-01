@@ -218,18 +218,37 @@ def load(path: str) -> tuple[np.ndarray, dict]:
     x = np.fromfile(path, np.complex64)[fs:]                    # the first second holds start-up noise
     if x.size < (COARSE_S + 10) * fs:
         raise ps.ScanError(f"{path} is too short to compare.")
-    return dop.remove_pilot(x, fs, dop.track_pilot(x, fs)), meta
+    return x, meta
+
+
+def beside_pilot(x: np.ndarray, fs: int) -> np.ndarray:
+    return dop.remove_pilot(x, fs, dop.track_pilot(x, fs))
+
+
+def match(xa: np.ndarray, xb: np.ndarray, fs: int, guess_s: float) -> tuple[np.ndarray, np.ndarray, Timing, int]:
+    """Remove the pilot from both and line them up. Also returns how many samples were cut off b's start.
+
+    remove_pilot averages the pilot over fixed steps from the start of a recording. When a close aircraft
+    makes the pilot waver, steps at different moments give different answers, up to 25 degrees apart.
+    So b is cut to make its steps fall where a's do."""
+    ya, yb = beside_pilot(xa, fs), beside_pilot(xb, fs)
+    timing = line_up(ya.real, yb.real, fs, guess_s)
+    cut = round(float(np.median(timing.delay[timing.good])) * fs) % fs
+    if cut:
+        yb = beside_pilot(xb[cut:], fs)
+        timing = line_up(ya.real, yb.real, fs, guess_s - cut / fs)
+    return ya, yb, timing, cut
 
 
 def compare(a: argparse.Namespace) -> int:
-    (ya, ma), (yb, mb) = load(a.first), load(a.second)
+    (xa, ma), (xb, mb) = load(a.first), load(a.second)
     if (ma["channel"], ma["fs"]) != (mb["channel"], mb["fs"]):
         raise ps.ScanError("The recordings are of different channels or sample rates.")
     fs = ma["fs"]
-    timing = line_up(ya.real, yb.real, fs, ma["start_utc"] - mb["start_utc"])
+    ya, yb, timing, cut = match(xa, xb, fs, ma["start_utc"] - mb["start_utc"])
     t, d, g = timing.times, timing.delay, timing.good
     steps, rate = timing.steps, timing.rate
-    offset = d[g][0] - t[g][0] * rate
+    offset = d[g][0] - t[g][0] * rate + cut / fs
     print(f"Lined up {g.sum() * BLOCK_S / 60:.1f} of {t.size * BLOCK_S / 60:.1f} minutes. The {'second' if offset >= 0 else 'first'} "
           f"recording started {abs(offset):.3f} s earlier.")
     print(f"The dongles' clocks differ by {abs(rate) * 1e6:.2f} parts per million. Timing repeats to "

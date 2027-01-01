@@ -3,7 +3,8 @@
 **Question:** can two flat TV panels side by side, each with its own cheap receiver, tell which direction an
 aircraft's echo comes from?
 
-**Answer so far:** yes in simulation, without a shared clock. It has not been tried with two real receivers.
+**Answer so far:** probably. Two real receivers without a shared clock agree on an echo's phase to about 2.4° on one
+antenna ([result](#splitter-test-result)). Two panels have not been tried yet.
 
 This is a [roadmap](passive-radar-roadmap.md) step between "something is passing" and "it is over there". It gives a
 direction, not a distance. For the single-panel radar, see [setup and performance](passive-radar.md).
@@ -124,8 +125,27 @@ For step 2, `compare.py` lines the two recordings up, compares the phase of ever
 python passive/compare.py recordings/splitter-a/NAME.c64 recordings/splitter-b/NAME.c64
 ```
 
-On one antenna the phase difference should be close to 0°, not just constant. On two pretend dongles made from a real 15-minute
-recording, the spread was 1.5° over 172 echoes, and 72° when the timing was made wrong by 5 ms.
+On one antenna the phase difference should be close to 0°, not just constant.
+
+#### Splitter test result
+
+**Passed** in January 2027, with two R820T receivers on one panel for 30 minutes, at the same gain.
+
+| | Result |
+| --- | --- |
+| Lined up | All 30 minutes, with no lost samples |
+| Clock difference | 1.9 parts per million |
+| Timing, block to block | 0.7 µs, which is under 0.1° at 300 Hz |
+| Strong echoes | 187, each averaged over 5 s |
+| Mean phase difference | −0.1° |
+| Spread | 2.4°, and no echo off by more than 8° |
+| Spread with the timing made wrong by 5 ms | about 80° |
+
+With panels half a wavelength apart, 2.4° of phase is about 0.8° of direction straight ahead. So the receivers will not limit
+the two-panel test. Reflections and the panels' effect on each other probably will, and this test says nothing about those.
+
+The first analysis gave a spread of 3.4°, rising to 7.3° above 200 Hz. That came from the script, not the receivers: a close aircraft
+made the pilot waver, and the two recordings averaged the pilot at slightly different moments. The script now averages both at the same moments.
 
 For step 3, turning the phases into directions and scoring them against ADS-B is still to be written.
 

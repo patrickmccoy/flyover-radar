@@ -62,6 +62,18 @@ class CompareTests(unittest.TestCase):
         self.assertAlmostEqual(timing.at(200.0), -LATE - 50 / FS, delta=5e-6)
         self.assertLess(cmp.spread(cmp.echo_phases(self.a, b, FS, timing, 300).phase_deg)[1], 6)
 
+    def test_wavering_pilot(self):
+        """A strong slow echo makes the pilot waver. Both recordings must treat that alike."""
+        t = np.arange(self.x.size) / FS
+        x = self.x * (1 + 0.4 * ((t > 70) & (t < 110)) * np.exp(2j * np.pi * 4.3 * t))
+        x2 = second_dongle(x)
+        ya, yb, timing, cut = cmp.match(x.astype(np.complex64), x2.astype(np.complex64), FS, -LATE)
+        self.assertEqual(cut, 999)
+        aligned = cmp.spread(cmp.echo_phases(ya, yb, FS, timing, 300).phase_deg)[1]
+        yb = beside_pilot(x2)
+        apart = cmp.spread(cmp.echo_phases(ya, yb, FS, cmp.line_up(ya.real, yb.real, FS, -LATE), 300).phase_deg)[1]
+        self.assertLess(aligned, apart / 2)
+
     def test_unrelated_recordings_are_refused(self):
         other = beside_pilot(make_recording(-45, seed=9, quiet_db=20)[0])
         with self.assertRaises(ps.ScanError):
