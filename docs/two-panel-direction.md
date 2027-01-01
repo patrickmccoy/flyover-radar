@@ -155,20 +155,38 @@ the two-panel test. Reflections and the panels' effect on each other probably wi
 The first analysis gave a spread of 3.4°, rising to 7.3° above 200 Hz. That came from the script, not the receivers: a close aircraft
 made the pilot waver, and the two recordings averaged the pilot at slightly different moments. The script now averages both at the same moments.
 
-For step 3, turning the phases into directions and scoring them against ADS-B is still to be written.
+For step 3, record the same way into `recordings/left` and `recordings/right`, for 90 minutes. Left and right are as seen from
+behind the panels, looking the way they face. Add a `[panels]` section to your private `config.toml` with the direction they face
+and the spacing between their centres, then run:
+
+```
+python passive/direction.py recordings/left/NAME.c64 recordings/right/NAME.c64 \
+    --config adsb/config.toml --positions adsb_log/positions-DATE.csv
+```
+
+It prints each aircraft's direction from ADS-B and from the panels, draws one against the other, and prints PASS or FAIL. It also
+notices when left and right are swapped. Measure the facing direction to within about 5° and the spacing to 1 cm.
 
 ### Calibration
 
-Fit the constant phase, and small corrections to the spacing and the panels' heading, to half of the ADS-B passes. Never use
-those passes for scoring. Repeat after anything moves.
+The script fits the constant phase, and small corrections to the spacing and the panels' heading. It splits the aircraft into
+two halves and scores each half with the calibration from the other, so no aircraft helps to score itself. Record again after
+anything moves.
 
 ### Scoring against ADS-B
 
 Two panels measure the angle from the line joining them, not a compass bearing. An aircraft high overhead and one low and
 straight ahead look the same. So convert each ADS-B position to that angle, height included, and compare angles.
 
-*The test succeeds if*, on at least 10 passes not used for calibration, the median error is under 10° and is clearly smaller than
-when each echo is compared with a different aircraft's track.
+*The test succeeds if*, on at least 10 passes, the median error is under 10° and pairing aircraft with each other's directions at
+random does as well less than 1% of the time.
+
+The script was tried on simulated echoes along the paths of real traffic:
+
+| Recording | Passes | Median error | Against the wrong aircraft |
+| --- | --- | --- | --- |
+| 75 minutes, with a reflection 40% as strong as the echo at one panel | 11 | 5° | 32° |
+| The real splitter recordings, which hold no direction | 14 | 41°, so it fails as it should | 36° |
 
 ## Main risks
 

@@ -128,10 +128,16 @@ depends on. Put both on one antenna with a TV splitter, record the same channel 
 (`--device 0` and `--device 1`, in different `--dir` folders), then run
 `python passive/compare.py FIRST.c64 SECOND.c64`. See the [two-panel test](docs/two-panel-direction.md).
 
+## Direction from two panels (`passive/direction.py`)
+
+Measures the direction of each aircraft's echo from two panels side by side, each with its own dongle, and scores
+it against ADS-B. Not yet tried with two real panels. Setup and steps are in the
+[two-panel test](docs/two-panel-direction.md).
+
 ## Tests
 
-`python -m unittest discover -s tests` (41 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
+`python -m unittest discover -s tests` (46 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
 clutter cancellation, range limits, beam geometry, Doppler prediction, pass summaries. Pilot scan: channel
 plan, verdicts on simulated signals, gain control, dongle choice, and a full run against a stand-in for `rtl_sdr`.
 Pilot Doppler: filtering, pilot removal, matching a simulated echo to its aircraft, leaving out the station's data, recording and plotting.
-Two dongles: lining recordings up, lost samples, echo phase).
+Two dongles: lining recordings up, lost samples, echo phase, direction against ADS-B).

@@ -136,9 +136,19 @@ class Echoes:
     expect_deg: np.ndarray  # scatter that the background noise alone would give
 
 
-def echo_phases(ya: np.ndarray, yb: np.ndarray, fs: int, timing: Timing, max_hz: float,
-                slip_s: float = 0.0) -> Echoes:
-    """Phase of each strong echo in b against a. ya and yb come from doppler.remove_pilot.
+@dataclass
+class Spectra:
+    """Matching spectra of the quiet part of both recordings: one row per window, one column per frequency."""
+    times: np.ndarray
+    freqs: np.ndarray       # only positive ones. Approaching and receding echoes look alike here
+    a: np.ndarray
+    b: np.ndarray
+    ratio_a: np.ndarray     # power over the usual background at that frequency
+    ratio_b: np.ndarray
+
+
+def spectra(ya: np.ndarray, yb: np.ndarray, fs: int, timing: Timing, max_hz: float, slip_s: float = 0.0) -> Spectra:
+    """ya and yb come from doppler.remove_pilot.
 
     Only the part a quarter cycle off the pilot is used. The station's data is nearly absent there; it is
     the same in both recordings, so anywhere else it would hide a phase error.
@@ -163,8 +173,16 @@ def echo_phases(ya: np.ndarray, yb: np.ndarray, fs: int, timing: Timing, max_hz:
         when.append(mid)
     if not when:
         raise ps.ScanError("No part of the recordings could be lined up well enough.")
-    qa, qb, when = np.array(qa), np.array(qb), np.array(when)
+    qa, qb = np.array(qa), np.array(qb)
     ra, rb = (np.abs(q) ** 2 / (np.median(np.abs(q) ** 2, axis=0) / math.log(2) + 1e-30) for q in (qa, qb))
+    return Spectra(np.array(when), f, qa, qb, ra, rb)
+
+
+def echo_phases(ya: np.ndarray, yb: np.ndarray, fs: int, timing: Timing, max_hz: float,
+                slip_s: float = 0.0) -> Echoes:
+    """Phase of each strong echo in b against a, whatever it came from."""
+    sp = spectra(ya, yb, fs, timing, max_hz, slip_s)
+    when, f, qa, qb, ra, rb = sp.times, sp.freqs, sp.a, sp.b, sp.ratio_a, sp.ratio_b
     strong = np.minimum(ra, rb) >= 10 ** (STRONG_DB / 10)
     i, j = np.nonzero(strong)
     group = np.stack([when[i] // GROUP_S, f[j] // GROUP_HZ], axis=1)
