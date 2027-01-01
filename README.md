@@ -130,7 +130,7 @@ depends on. Put both on one antenna with a TV splitter, record the same channel 
 
 ## Tests
 
-`python -m unittest discover -s tests` (40 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
+`python -m unittest discover -s tests` (41 tests. Radar and ADS-B: Doppler speed, wav I/O, FMCW range tracking and
 clutter cancellation, range limits, beam geometry, Doppler prediction, pass summaries. Pilot scan: channel
 plan, verdicts on simulated signals, gain control, dongle choice, and a full run against a stand-in for `rtl_sdr`.
 Pilot Doppler: filtering, pilot removal, matching a simulated echo to its aircraft, leaving out the station's data, recording and plotting.
