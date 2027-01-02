@@ -32,7 +32,7 @@ import pilot_scan as ps  # noqa: E402
 GROUP_S = 5.0           # one direction per this many seconds
 STRONG_DB = 10.0        # echo above the background, in both recordings
 NEAR_BINS = 2           # how far from the predicted Doppler to look, in steps of 2 Hz
-MIN_CELLS = 5           # strong cells for one direction
+MIN_WINDOWS = 5         # half-second windows with a strong echo, for one direction
 MIN_PASSES = 10
 LIMIT_DEG = 10.0
 CHANCE = 0.01
@@ -51,14 +51,17 @@ class Pass:
     cos_el: np.ndarray
 
 
-def measure(sp: cmp.Spectra, tracks: list[dop.Track], max_range_m: float) -> list[Pass]:
-    """Phase difference along each aircraft's predicted Doppler curve, where its echo is strong."""
+def measure(sp: cmp.Spectra, tracks: list[dop.Track], matched: list[bool], max_range_m: float) -> list[Pass]:
+    """Phase difference along each aircraft's predicted Doppler curve, where its echo is strong.
+
+    Give it only the aircraft to measure in `matched`. Something strong lies near almost any curve for a few
+    seconds, so a curve that does not match as a whole would bring in echoes of something else."""
     strong = np.minimum(sp.ratio_a, sp.ratio_b) >= 10 ** (STRONG_DB / 10)
     df = sp.freqs[1] - sp.freqs[0]
     curves = [np.interp(sp.times, t.times, t.doppler, left=np.nan, right=np.nan) for t in tracks]
     out = []
-    for tr, want in zip(tracks, curves):
-        if tr.range_m.min() > max_range_m:
+    for tr, want, match in zip(tracks, curves, matched):
+        if not match or tr.range_m.min() > max_range_m:
             continue
         ok = np.abs(want) >= dop.MIN_DOPPLER_HZ
         ok &= (np.abs(want) <= sp.freqs[-1]) & (np.interp(sp.times, tr.times, tr.range_m) <= max_range_m)
@@ -84,7 +87,7 @@ def measure(sp: cmp.Spectra, tracks: list[dop.Track], max_range_m: float) -> lis
         slot = sp.times[rows] // GROUP_S
         for g in np.unique(slot):
             c = (slot == g) & (count > 0)
-            if count[c].sum() >= MIN_CELLS:
+            if c.sum() >= MIN_WINDOWS:
                 w = count[c]
                 groups.append((np.average(sp.times[rows][c], weights=w), np.angle(cross[c].sum()),
                                math.atan2(np.average(east[c], weights=w), np.average(north[c], weights=w)),
@@ -202,8 +205,15 @@ def run(a: argparse.Namespace) -> int:
         raise ps.ScanError("The ADS-B log has no aircraft during the recording. File names use the UTC date.")
     yl, yr, timing, _ = cmp.match(xl, xr, fs, ml["start_utc"] - mr["start_utc"])
     print(f"Lined up {timing.good.sum() * cmp.BLOCK_S / 60:.1f} of {xl.size / fs / 60:.1f} minutes.")
-    passes = measure(cmp.spectra(yl, yr, fs, timing, a.max_hz), tracks, a.max_range_km * 1000)
+    maps, _ = dop.doppler_maps(xl, fs, cmp.WINDOW_S, a.max_hz)
+    scorers = [dop.Scorer(m, tracks) for m in maps]
+    near = [t.range_m.min() <= a.max_range_km * 1000 for t in tracks]
+    scores = [dop.best_score(scorers, t) if ok else None for t, ok in zip(tracks, near)]
+    matched = [bool(s and s[1] >= dop.MATCH_SCORE) for s in scores]
+    passes = measure(cmp.spectra(yl, yr, fs, timing, a.max_hz), tracks, matched, a.max_range_km * 1000)
     aircraft = len({p.track.hex for p in passes})
+    print(f"{sum(matched)} of {sum(near)} passes within {a.max_range_km:g} km match in the left recording. {len(passes)} are strong "
+          "enough to measure in both.")
     if aircraft < 4:
         print(f"Only {aircraft} aircraft gave a clear echo in both recordings. Record for longer in busy traffic.")
         return 2
