@@ -61,7 +61,7 @@ class DirectionTests(unittest.TestCase):
             x[cut:].astype(np.complex64).tofile(os.path.join(d, name + ".c64"))
             with open(os.path.join(d, name + ".json"), "w") as f:
                 json.dump({"channel": 29, "fs": FS, "pilot_hz": FC, "start_utc": T0 + cut / FS}, f)
-        write_log(d, *flights)
+        write_log(d, *flights, list(flight(60, 50, -2500)))     # the last one sends no echo
         with open(os.path.join(d, "config.toml"), "w") as f:
             for name, p in (("site", HOUSE), ("tv.29", TOWER)):
                 f.write(f"[{name}]\nlat = {p[0]}\nlon = {p[1]}\nalt_hae_m = {p[2]}\n")
@@ -85,6 +85,7 @@ class DirectionTests(unittest.TestCase):
 
     def test_full_run(self):
         code, text = self.run_main("left", "right")
+        self.assertIn("5 of 6 passes", text)
         self.assertIn("5 passes by 5 aircraft", text)
         self.assertLess(float(text.split("Median error ")[1].split("°")[0]), 6)
         self.assertEqual(code, 0, text)

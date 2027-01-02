@@ -73,14 +73,16 @@ ADS-B settles that in this test. Without ADS-B, a strong echo's in-phase half ca
 | 550 MHz | 27 cm |
 | 600 MHz | 25 cm |
 
-The panel is 29 cm wide, so near 500 MHz two fit side by side with about a 1 cm gap. At higher frequencies they do not
-fit, and the closest spacing leaves the far sides ambiguous. Spacing is not critical, but it must be measured and must not change.
+The panels bought for this test are 25 cm wide and 22 cm tall, so near 500 MHz they sit 30 cm apart between centres with a gap of about
+5 cm. Spacing is not critical, but it must be measured and must not change.
 
 - Use two identical panels, the same model bought together, on one rigid flat board, both wide side level, both cables at the bottom.
   If the current panel is no longer sold, buy two new ones rather than mix models. Different panels shift the phase by an amount that
   changes with direction, and calibration only removes a constant.
 - Choose panels without an amplifier, or with one that can be removed, and no wider than the spacing above.
 - New panels may not match the current one. Record with one of them alone first, and compare it with earlier runs.
+  One of the smaller panels, in the same place and aim, received the station about 6 dB weaker than the first panel, and
+  echoes perhaps 5 dB weaker, with 2 dB less noise. Traffic differed, so this is rough. It still gave about 14 usable passes in 30 minutes.
 - Panels this close affect each other. Calibration absorbs the constant part of that.
 - Keep everything else as in the [mount guidance](passive-radar.md#mount), including the edge toward the tower.
 
@@ -157,15 +159,18 @@ made the pilot waver, and the two recordings averaged the pilot at slightly diff
 
 For step 3, record the same way into `recordings/left` and `recordings/right`, for 90 minutes. Left and right are as seen from
 behind the panels, looking the way they face. Add a `[panels]` section to your private `config.toml` with the direction they face
-and the spacing between their centres, then run:
+(true, not magnetic) and the spacing between their centres, then run:
 
 ```
 python passive/direction.py recordings/left/NAME.c64 recordings/right/NAME.c64 \
     --config adsb/config.toml --positions adsb_log/positions-DATE.csv
 ```
 
-It prints each aircraft's direction from ADS-B and from the panels, draws one against the other, and prints PASS or FAIL. It also
+Only aircraft whose whole Doppler curve matches, as in `doppler.py plot`, are used. It prints each aircraft's direction from ADS-B and from the panels, draws one against the other, and prints PASS or FAIL. It also
 notices when left and right are swapped. Measure the facing direction to within about 5° and the spacing to 1 cm.
+
+If a dongle drops samples, the script finds the gap and lines the recordings up again after it. Cutting 0.7 s out of the splitter
+recordings did not change their result. Plug each dongle into its own USB port to avoid gaps.
 
 ### Calibration
 
@@ -185,8 +190,8 @@ The script was tried on simulated echoes along the paths of real traffic:
 
 | Recording | Passes | Median error | Against the wrong aircraft |
 | --- | --- | --- | --- |
-| 75 minutes, with a reflection 40% as strong as the echo at one panel | 11 | 5° | 32° |
-| The real splitter recordings, which hold no direction | 14 | 41°, so it fails as it should | 36° |
+| 75 minutes, with a reflection 40% as strong as the echo at one panel | 11 | 5° | 20° |
+| The real splitter recordings, which hold no direction | 10 | 17°, so it fails as it should | 14° |
 
 ## Main risks
 
